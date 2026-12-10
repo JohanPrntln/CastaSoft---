@@ -8,6 +8,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:castasoft/componentes/selector_foto.dart';
+import 'package:castasoft/componentes/selector_progenitor.dart';
 
 import 'package:castasoft/modelos/gallo_modelo.dart';
 import 'package:castasoft/modelos/cruce_modelo.dart';
@@ -297,27 +298,6 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
   @override
   Widget build(BuildContext context) {
     final gallos = context.watch<GallosProveedor>().gallos;
-    final padres = gallos.where((g) => g.sexo == 'Macho').toList();
-    final madres = gallos.where((g) => g.sexo == 'Hembra').toList();
-
-    // Ítems de progenitores. Si en edición el ancestro ya no existe, se agrega
-    // un ítem con su nombre desnormalizado para no perder el vínculo (RN-03/04)
-    // y para que DropdownButtonFormField no falle por valor inexistente.
-    List<DropdownMenuItem<String>> itemsProgenitor(List<Gallo> lista, String? idActual, String? nombreGuardado) {
-      final items = lista
-          .map((g) => DropdownMenuItem(value: g.id, child: _textoOpcion(g.etiquetaSelector)))
-          .toList();
-      if (idActual != null && !lista.any((g) => g.id == idActual)) {
-        items.add(DropdownMenuItem(value: idActual, child: _textoOpcion('${nombreGuardado ?? 'Desconocido'} (eliminado)')));
-      }
-      return items;
-    }
-
-    final itemsPadre = itemsProgenitor(padres, _padreId, widget.cruceEditar?.nombrePadre);
-    final itemsMadre = itemsProgenitor(madres, _madreId, widget.cruceEditar?.nombreMadre);
-    // El ítem seleccionado se muestra igual que en la lista (hasta 2 líneas)
-    List<Widget> seleccionados(List<DropdownMenuItem<String>> items) =>
-        items.map((i) => Align(alignment: Alignment.centerLeft, child: i.child)).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -341,29 +321,26 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
                     ),
                   ),
                   _buildCard('🧬 Los Padres', [
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('padre-$_padreId'),
-                      isExpanded: true,
-                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                    // Selector modal con buscador en RAM (ver selector_progenitor.dart)
+                    CampoProgenitor(
+                      key: const ValueKey('campo-padre'),
+                      rol: RolProgenitor.padre,
+                      gallos: gallos,
+                      valorId: _padreId,
+                      nombreGuardado: widget.cruceEditar?.nombrePadre,
                       decoration: _inputDeco('Padre (Padrote) *', FontAwesomeIcons.mars),
-                      initialValue: _padreId,
-                      itemHeight: null,
-                      items: itemsPadre,
-                      selectedItemBuilder: (_) => seleccionados(itemsPadre),
-                      onChanged: (v) => setState(() => _padreId = v),
+                      onChanged: (id) => setState(() => _padreId = id),
                       validator: (v) => (v == null || v.isEmpty) ? 'Selecciona el padre' : null,
                     ),
                     const SizedBox(height: 15),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('madre-$_madreId'),
-                      isExpanded: true,
-                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                    CampoProgenitor(
+                      key: const ValueKey('campo-madre'),
+                      rol: RolProgenitor.madre,
+                      gallos: gallos,
+                      valorId: _madreId,
+                      nombreGuardado: widget.cruceEditar?.nombreMadre,
                       decoration: _inputDeco('Madre (Madrilla) *', FontAwesomeIcons.venus),
-                      initialValue: _madreId,
-                      itemHeight: null,
-                      items: itemsMadre,
-                      selectedItemBuilder: (_) => seleccionados(itemsMadre),
-                      onChanged: (v) => setState(() => _madreId = v),
+                      onChanged: (id) => setState(() => _madreId = id),
                       validator: (v) => (v == null || v.isEmpty) ? 'Selecciona la madre' : null,
                     ),
                   ]),

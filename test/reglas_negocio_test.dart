@@ -619,6 +619,37 @@ void main() {
       expect(find.text('Sin apodo (#M1) • Sweater'), findsWidgets);
     });
 
+    testWidgets('editar cruce antiguo: progenitor vendido/en Cría o eliminado se conserva y es elegible', (tester) async {
+      tester.view.physicalSize = const Size(1200, 3200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final padreVendido = Gallo.fromMap(galloCompleto(id: 'pv', placa: 'V1', nombre: 'Trueno').toMap()
+        ..['estado'] = 'Vendido'
+        ..['etapaVida'] = 'Cría');
+      final cruceViejo = CruceModelo(
+        id: 'c-viejo', userId: 'u', padreId: 'pv', nombrePadre: 'Trueno', madreId: 'm-borrada', nombreMadre: 'Luna',
+        fechaCruce: DateTime(2019, 5, 1), faseLunar: 'Llena', cantidadPollitos: 5, pollitosMuertos: 1, pollitosVivos: 4,
+        pataMarca: 'Izquierda', detalleMarca: '',
+      );
+      await tester.pumpWidget(ChangeNotifierProvider<GallosProveedor>(
+        create: (_) => GallosProveedor.enMemoria([padreVendido, galloCompleto(id: 'p2', placa: 'P2', nombre: 'Rayo')]),
+        child: MaterialApp(home: PantallaFormularioCruce(cruceEditar: cruceViejo)),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Trueno (#V1) • Kelso'), findsOneWidget);
+      expect(find.text('Luna (eliminado)'), findsOneWidget);
+
+      // El vendido en etapa Cría sigue siendo elegible sin tocar ningún filtro
+      await tester.tap(find.text('Trueno (#V1) • Kelso'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rayo (#P2) • Kelso'), findsOneWidget);
+      expect(find.text('Vendido'), findsWidgets);
+      await tester.tap(find.text('Rayo (#P2) • Kelso'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rayo (#P2) • Kelso'), findsOneWidget);
+    });
+
     testWidgets('error inmediato si hay más muertos que nacidos', (tester) async {
       await abrirCruce(tester, []);
       await escribir(tester, nacidos, '4');
