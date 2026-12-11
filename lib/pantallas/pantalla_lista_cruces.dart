@@ -4,9 +4,25 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:intl/intl.dart';
+import 'package:castasoft/modelos/cruce_modelo.dart';
 import 'package:castasoft/proveedores/cruces_proveedor.dart';
+import 'package:castasoft/proveedores/gallos_proveedor.dart';
 import 'package:castasoft/pantallas/pantalla_formulario_cruce.dart';
 import 'package:castasoft/pantallas/pantalla_detalle_cruce.dart';
+
+/// Textos de la lista de cruces (funciones puras, testeables).
+class PantallaListaCrucesTextos {
+  /// Texto orientativo del contador de incubación (~21 días). Nunca es error.
+  static String contador(CruceModelo c, DateTime hoy) {
+    final dias = c.diasRestantesAl(hoy);
+    if (dias == null) return '';
+    final fecha = DateFormat('dd MMM').format(c.fechaEclosionEstimada);
+    if (dias > 1) return 'Faltan $dias días ≈ $fecha';
+    if (dias == 1) return 'Falta 1 día ≈ $fecha';
+    if (dias == 0) return 'Eclosión estimada hoy';
+    return 'Eclosión estimada vencida (hace ${-dias} d)';
+  }
+}
 
 class PantallaListaCruces extends StatefulWidget {
   const PantallaListaCruces({super.key});
@@ -23,12 +39,23 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
   // Variable para controlar el chip activo
   bool _ordenMasReciente = true; // True = Recientes, False = Antiguos
 
+  /// Filtro por estado: `null` = Todas.
+  EstadoCruce? _filtroEstado;
+
+  // La lista se mantiene sola con el stream en tiempo real de CrucesProveedor
+  // (ya no hace falta `cargarCruces()` al abrir la pantalla).
+
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<CrucesProveedor>().cargarCruces();
-    });
+  void dispose() {
+    _buscarCtrl.dispose();
+    super.dispose();
+  }
+
+  void _registrarNacimiento(CruceModelo c) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => PantallaFormularioCruce(cruceEditar: c, registrarNacimiento: true)),
+    );
   }
 
   void _mostrarImagenGrande(BuildContext context, Uint8List bytes) {
@@ -71,13 +98,18 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
             onPressed: () async {
               // Se capturan antes del await (contexto asíncrono seguro)
               final crucesProv = context.read<CrucesProveedor>();
+              final gallosProv = context.read<GallosProveedor>();
               final messenger = ScaffoldMessenger.of(context);
               Navigator.pop(ctx);
               try {
-                final confirmado = await crucesProv.eliminarCruce(id);
-                messenger.showSnackBar(SnackBar(content: Text(confirmado
-                    ? 'Cruce eliminado'
-                    : 'Cruce eliminado sin conexión: se sincronizará al volver el internet')));
+                // Si estaba en postura, la madre vuelve a su etapa previa (mismo lote)
+                final resultado = await crucesProv.eliminarCruce(id, obtenerGallo: gallosProv.obtenerGalloPorId);
+                messenger.showSnackBar(SnackBar(content: Text([
+                  resultado.confirmado
+                      ? 'Cruce eliminado'
+                      : 'Cruce eliminado sin conexión: se sincronizará al volver el internet',
+                  ...resultado.mensajes,
+                ].join('\n'))));
               } catch (e) {
                 messenger.showSnackBar(SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
               }
@@ -91,18 +123,28 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
 
   @override
   Widget build(BuildContext context) {
-    final todosLosCruces = context.watch<CrucesProveedor>().cruces;
-    final cargando = context.watch<CrucesProveedor>().cargando;
+    final crucesProv = context.watch<CrucesProveedor>();
+    final todosLosCruces = crucesProv.cruces;
+    final cargando = crucesProv.cargando;
+    final hoy = DateTime.now();
 
-    // 1. FILTRADO POR TEXTO
+    // Totales sobre la lista COMPLETA (no la filtrada)
+    final totalPostura = todosLosCruces.where((c) => c.estaEnPostura).length;
+    final totalCompletadas = todosLosCruces.length - totalPostura;
+    final vivosTotales = todosLosCruces
+        .where((c) => c.esCamadaCompleta)
+        .fold<int>(0, (suma, c) => suma + c.pollitosVivos);
+
+    // 1. FILTRADO POR ESTADO Y TEXTO
+    final texto = _filtroTexto.toLowerCase();
     var listaFinal = todosLosCruces.where((c) {
-      final texto = _filtroTexto.toLowerCase();
+      if (_filtroEstado != null && c.estado != _filtroEstado) return false;
       return c.nombrePadre.toLowerCase().contains(texto) ||
              c.nombreMadre.toLowerCase().contains(texto) ||
              c.detalleMarca.toLowerCase().contains(texto);
     }).toList();
 
-    // 2. ORDENAMIENTO
+    // 2. ORDENAMIENTO (en RAM: Firestore ya no ordena para no excluir cruces antiguos)
     listaFinal.sort((a, b) {
       if (_ordenMasReciente) {
         return b.fechaCruce.compareTo(a.fechaCruce); // Más recientes arriba
@@ -122,16 +164,36 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
           // TARJETA RESUMEN
           if (!cargando)
             Container(
+              key: const Key('resumen-cruces'),
               width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
               decoration: BoxDecoration(color: _colorTema, borderRadius: const BorderRadius.only(bottomLeft: Radius.circular(30), bottomRight: Radius.circular(30))),
-              child: Column(
+              child: Row(
                 children: [
-                  const Text('Total Cruces Realizados', style: TextStyle(color: Colors.white70, fontSize: 14)),
-                  Text('${listaFinal.length}', style: GoogleFonts.poppins(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold)),
+                  Expanded(child: _buildTotal('Cruces', todosLosCruces.length)),
+                  Expanded(child: _buildTotal('En postura', totalPostura)),
+                  Expanded(child: _buildTotal('Completadas', totalCompletadas)),
+                  Expanded(child: _buildTotal('Pollitos vivos', vivosTotales)),
                 ],
               ),
             ),
+
+          const SizedBox(height: 10),
+
+          // PESTAÑAS / FILTRO POR ESTADO
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                _buildEstadoChip('Todas (${todosLosCruces.length})', null),
+                const SizedBox(width: 8),
+                _buildEstadoChip('En postura ($totalPostura)', EstadoCruce.enPostura),
+                const SizedBox(width: 8),
+                _buildEstadoChip('Completadas ($totalCompletadas)', EstadoCruce.completada),
+              ],
+            ),
+          ),
 
           const SizedBox(height: 15),
 
@@ -203,7 +265,7 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
                                         width: 70, height: 70,
                                         decoration: BoxDecoration(color: Colors.grey.shade200, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)),
                                         child: fotoBytes != null
-                                          ? ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(fotoBytes, fit: BoxFit.cover, gaplessPlayback: true))
+                                          ? ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(fotoBytes, fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: 160))
                                           : FaIcon(FontAwesomeIcons.egg, color: _colorTema, size: 30),
                                       ),
                                     ),
@@ -216,16 +278,37 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
                                         children: [
                                           Text('${c.nombrePadre.trim().isEmpty ? 'Sin apodo' : c.nombrePadre} x ${c.nombreMadre.trim().isEmpty ? 'Sin apodo' : c.nombreMadre}', style: GoogleFonts.poppins(fontWeight: FontWeight.bold, fontSize: 15)),
                                           const SizedBox(height: 4),
-                                          Row(children: [FaIcon(FontAwesomeIcons.calendar, size: 12, color: Colors.grey.shade500), const SizedBox(width: 5), Text(DateFormat('dd MMM yyyy').format(c.fechaCruce), style: const TextStyle(color: Colors.grey, fontSize: 12))]),
+                                          Row(children: [
+                                            FaIcon(FontAwesomeIcons.calendar, size: 12, color: Colors.grey.shade500),
+                                            const SizedBox(width: 5),
+                                            Flexible(
+                                              child: Text(
+                                                c.fechaNacimiento != null
+                                                    ? 'Pisada ${DateFormat('dd MMM yyyy').format(c.fechaCruce)} · Nació ${DateFormat('dd MMM yyyy').format(c.fechaNacimiento!)}'
+                                                    : DateFormat('dd MMM yyyy').format(c.fechaCruce),
+                                                style: const TextStyle(color: Colors.grey, fontSize: 12),
+                                              ),
+                                            ),
+                                          ]),
                                           const SizedBox(height: 8),
                                           Wrap(
                                             spacing: 6, runSpacing: 6,
-                                            children: [
-                                              _buildChip('${c.pollitosVivos} Vivos', Colors.green, FontAwesomeIcons.check),
-                                              if (c.pollitosMachos > 0) _buildChip('${c.pollitosMachos} M', Colors.blue, FontAwesomeIcons.mars),
-                                              if (c.pollitosHembras > 0) _buildChip('${c.pollitosHembras} H', Colors.pink, FontAwesomeIcons.venus),
-                                              if (c.pollitosMuertos > 0) _buildChip('${c.pollitosMuertos} Bajas', Colors.red, FontAwesomeIcons.skull),
-                                            ],
+                                            children: c.estaEnPostura
+                                                ? [
+                                                    _buildChip('En postura', Colors.orange.shade800, FontAwesomeIcons.egg),
+                                                    if (c.huevosIncubados != null)
+                                                      _buildChip('${c.huevosIncubados} huevos', Colors.brown, FontAwesomeIcons.egg),
+                                                    _buildChip(PantallaListaCrucesTextos.contador(c, hoy), Colors.teal.shade700, Icons.hourglass_bottom),
+                                                  ]
+                                                : [
+                                                    // Una camada sin datos no se muestra como "0 Vivos"
+                                                    c.cantidadPollitos == 0 && c.pollitosMuertos == 0
+                                                        ? _buildChip('Sin pollitos registrados', Colors.grey, FontAwesomeIcons.circleQuestion)
+                                                        : _buildChip('${c.pollitosVivos} Vivos', Colors.green, FontAwesomeIcons.check),
+                                                    if (c.pollitosMachos > 0) _buildChip('${c.pollitosMachos} M', Colors.blue, FontAwesomeIcons.mars),
+                                                    if (c.pollitosHembras > 0) _buildChip('${c.pollitosHembras} H', Colors.pink, FontAwesomeIcons.venus),
+                                                    if (c.pollitosMuertos > 0) _buildChip('${c.pollitosMuertos} Bajas', Colors.red, FontAwesomeIcons.skull),
+                                                  ],
                                           )
                                         ],
                                       ),
@@ -238,6 +321,27 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.end,
                                   children: [
+                                    // Expanded (no Flexible + Spacer, que le dejaba solo la mitad
+                                    // del espacio y cortaba el texto con "..."). Si en pantallas
+                                    // muy angostas no cabe en una línea, hace salto de línea.
+                                    if (c.estaEnPostura)
+                                      Expanded(
+                                        child: Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: TextButton.icon(
+                                            key: Key('registrar-nacimiento-${c.id}'),
+                                            onPressed: () => _registrarNacimiento(c),
+                                            icon: const FaIcon(FontAwesomeIcons.dove, size: 14),
+                                            label: const Text('Registrar nacimiento', softWrap: true, maxLines: 2),
+                                            style: TextButton.styleFrom(
+                                              foregroundColor: _colorTema,
+                                              backgroundColor: _colorTema.withValues(alpha: 0.08),
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     // Botón Editar
                                     Tooltip(
                                       message: 'Editar Cruce',
@@ -280,6 +384,26 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
     );
   }
 
+  Widget _buildTotal(String etiqueta, int valor) => Column(
+        children: [
+          Text('$valor', style: GoogleFonts.poppins(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+          Text(etiqueta, textAlign: TextAlign.center, maxLines: 2, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
+        ],
+      );
+
+  Widget _buildEstadoChip(String label, EstadoCruce? estado) {
+    final seleccionado = _filtroEstado == estado;
+    return ChoiceChip(
+      label: Text(label),
+      selected: seleccionado,
+      selectedColor: _colorTema.withValues(alpha: 0.2),
+      backgroundColor: Colors.white,
+      labelStyle: TextStyle(color: seleccionado ? _colorTema : Colors.grey.shade700, fontWeight: FontWeight.bold),
+      side: BorderSide(color: seleccionado ? _colorTema : Colors.grey.shade300),
+      onSelected: (_) => setState(() => _filtroEstado = estado),
+    );
+  }
+
   Widget _buildFilterChip(String label, bool esModoReciente) {
     bool estaSeleccionado = (_ordenMasReciente == esModoReciente);
     
@@ -319,7 +443,7 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
               ? Icon(icon, size: 10, color: color)
               : FaIcon(icon, size: 10, color: color), 
           const SizedBox(width: 4),
-          Text(texto, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color)),
+          Flexible(child: Text(texto, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color))),
         ],
       ),
     );
@@ -337,4 +461,4 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
       ),
     );
   }
-}
+}

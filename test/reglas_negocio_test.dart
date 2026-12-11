@@ -18,6 +18,7 @@ import 'package:castasoft/modelos/foto_base64.dart';
 import 'package:castasoft/modelos/gallo_modelo.dart';
 import 'package:castasoft/pantallas/pantalla_formulario_cruce.dart';
 import 'package:castasoft/pantallas/pantalla_formulario_gallo.dart';
+import 'package:castasoft/proveedores/cruces_proveedor.dart';
 import 'package:castasoft/proveedores/gallos_proveedor.dart';
 import 'package:castasoft/servicios/deduplicacion.dart';
 
@@ -38,6 +39,22 @@ Gallo galloCompleto({
       pesoActual: 5.0, videoUrl: videoUrl, nombrePadre: nombrePadre, jaula: jaula, costoAdquisicion: costo,
     );
 
+/// Gallos + cruces en memoria (sin Firebase) para pantallas de cruces.
+Widget conProveedores(Widget hijo, {List<Gallo> gallos = const [], List<CruceModelo> cruces = const []}) =>
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<GallosProveedor>(create: (_) => GallosProveedor.enMemoria(gallos)),
+        ChangeNotifierProvider<CrucesProveedor>(create: (_) => CrucesProveedor.enMemoria(cruces)),
+      ],
+      child: hijo,
+    );
+
+/// Cruces 2.0: los conteos de la camada se ven en el modo "Camada nacida".
+Future<void> modoCamadaNacida(WidgetTester tester) async {
+  await tester.tap(find.text('Camada nacida'));
+  await tester.pumpAndSettle();
+}
+
 extension on Gallo {
   Gallo copyWithLineaColor(String linea, String color) {
     final mapa = toMap()
@@ -56,7 +73,7 @@ void main() {
         CruceModelo.validarReglasNegocio(
           padreId: padre,
           madreId: madre,
-          cantidadHuevos: total,
+          cantidadNacidos: total,
           pollitosMuertos: muertos,
           pollitosMachos: machos,
           pollitosHembras: hembras,
@@ -578,15 +595,13 @@ void main() {
   });
 
   group('PantallaFormularioCruce', () {
-    Future<void> abrirCruce(WidgetTester tester, List<Gallo> gallos) async {
+    Future<void> abrirCruce(WidgetTester tester, List<Gallo> gallos, {bool camadaNacida = true}) async {
       tester.view.physicalSize = const Size(1200, 3200);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(ChangeNotifierProvider<GallosProveedor>(
-        create: (_) => GallosProveedor.enMemoria(gallos),
-        child: const MaterialApp(home: PantallaFormularioCruce()),
-      ));
+      await tester.pumpWidget(conProveedores(const MaterialApp(home: PantallaFormularioCruce()), gallos: gallos));
       await tester.pumpAndSettle();
+      if (camadaNacida) await modoCamadaNacida(tester);
     }
 
     Future<void> escribir(WidgetTester tester, Finder campo, String texto) async {
@@ -594,7 +609,7 @@ void main() {
       await tester.pump();
     }
 
-    final nacidos = find.byKey(const Key('campo-nacidos'));
+    final nacidos = find.widgetWithText(TextFormField, 'Pollitos Nacidos *');
     final muertos = find.widgetWithText(TextFormField, 'Bajas / Muertos *');
     final machos = find.widgetWithText(TextFormField, 'Machos');
     final hembras = find.widgetWithText(TextFormField, 'Hembras');
@@ -631,9 +646,10 @@ void main() {
         fechaCruce: DateTime(2019, 5, 1), faseLunar: 'Llena', cantidadPollitos: 5, pollitosMuertos: 1, pollitosVivos: 4,
         pataMarca: 'Izquierda', detalleMarca: '',
       );
-      await tester.pumpWidget(ChangeNotifierProvider<GallosProveedor>(
-        create: (_) => GallosProveedor.enMemoria([padreVendido, galloCompleto(id: 'p2', placa: 'P2', nombre: 'Rayo')]),
-        child: MaterialApp(home: PantallaFormularioCruce(cruceEditar: cruceViejo)),
+      await tester.pumpWidget(conProveedores(
+        MaterialApp(home: PantallaFormularioCruce(cruceEditar: cruceViejo)),
+        gallos: [padreVendido, galloCompleto(id: 'p2', placa: 'P2', nombre: 'Rayo')],
+        cruces: [cruceViejo],
       ));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -694,7 +710,8 @@ void main() {
       await abrirCruce(tester, []);
       expect(find.text('* Campos obligatorios'), findsOneWidget);
       for (final label in [
-        'Padre (Padrote) *', 'Madre (Madrilla) *', 'Fecha del Cruce / Nacimiento *', 'Pollitos Nacidos *',
+        'Padre (Padrote) *', 'Madre (Madrilla) *', 'Fecha del cruce (pisada) *', 'Fecha de nacimiento *',
+        'Pollitos Nacidos *',
         'Marcaje e Identificación de la Camada (Pollitos)', 'Ubicación de la marca en los pollitos',
         'Detalle de placa, color de cintillo, marca del lote o placa/anillo',
       ]) {
@@ -728,12 +745,12 @@ void main() {
     test('mensajes humanos de RN-02', () {
       expect(
         CruceModelo.validarReglasNegocio(
-            padreId: 'p', madreId: 'm', cantidadHuevos: 4, pollitosMuertos: 5, pollitosMachos: 0, pollitosHembras: 0),
+            padreId: 'p', madreId: 'm', cantidadNacidos: 4, pollitosMuertos: 5, pollitosMachos: 0, pollitosHembras: 0),
         'No puedes registrar más bajas (5) que los pollitos nacidos (4)',
       );
       expect(
         CruceModelo.validarReglasNegocio(
-            padreId: 'p', madreId: 'm', cantidadHuevos: 4, pollitosMuertos: 1, pollitosMachos: 2, pollitosHembras: 2),
+            padreId: 'p', madreId: 'm', cantidadNacidos: 4, pollitosMuertos: 1, pollitosMachos: 2, pollitosHembras: 2),
         'La suma de machos y hembras (4) supera los pollitos vivos actuales (3)',
       );
     });
@@ -750,10 +767,7 @@ void main() {
       tester.view.physicalSize = tamano;
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(ChangeNotifierProvider<GallosProveedor>(
-        create: (_) => GallosProveedor.enMemoria(progenitores),
-        child: MaterialApp(home: pantalla),
-      ));
+      await tester.pumpWidget(conProveedores(MaterialApp(home: pantalla), gallos: progenitores));
       await tester.pumpAndSettle();
     }
 
@@ -807,6 +821,8 @@ void main() {
       await pantallaMovil(tester, const PantallaFormularioCruce());
       expect(tester.takeException(), isNull);
       expectDecoracionesMultilinea(tester);
+      await modoCamadaNacida(tester);
+      expect(tester.takeException(), isNull);
 
       await tester.tap(find.text('Padre (Padrote) *'));
       await tester.pumpAndSettle();
@@ -822,7 +838,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Perla (#H3) • Hatch'), findsOneWidget);
 
-      await tester.enterText(find.byKey(const Key('campo-nacidos')), '4');
+      await tester.enterText(find.widgetWithText(TextFormField, 'Pollitos Nacidos *'), '4');
       await tester.pump();
       await tester.enterText(find.widgetWithText(TextFormField, 'Bajas / Muertos *'), '5');
       await tester.pump();
@@ -830,13 +846,15 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // Fecha y Luna se apilan en < 420 px
-      final fecha = tester.getTopLeft(find.text('Fecha del Cruce / Nacimiento *'));
+      final fecha = tester.getTopLeft(find.text('Fecha del cruce (pisada) *'));
       final luna = tester.getTopLeft(find.text('Luna'));
       expect(luna.dy, greaterThan(fecha.dy));
     });
 
     testWidgets('PantallaFormularioCruce en 320 px apila los pares numéricos', (tester) async {
       await pantallaMovil(tester, const PantallaFormularioCruce(), tamano: const Size(320, 640));
+      expect(tester.takeException(), isNull);
+      await modoCamadaNacida(tester);
       expect(tester.takeException(), isNull);
       final nacidos = tester.getTopLeft(find.text('Pollitos Nacidos *'));
       final muertos = tester.getTopLeft(find.text('Bajas / Muertos *'));
@@ -1188,10 +1206,7 @@ void main() {
       tester.view.physicalSize = const Size(1200, 3200);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(ChangeNotifierProvider<GallosProveedor>(
-        create: (_) => GallosProveedor.enMemoria(const []),
-        child: MaterialApp(home: PantallaFormularioCruce(seleccionarImagen: falso)),
-      ));
+      await tester.pumpWidget(conProveedores(MaterialApp(home: PantallaFormularioCruce(seleccionarImagen: falso))));
       await tester.pumpAndSettle();
       await tocar(tester, selector);
       expect(find.text('Tomar foto (Cámara)'), findsOneWidget);

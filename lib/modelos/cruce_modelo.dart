@@ -2,7 +2,34 @@ import 'dart:typed_data';
 
 import 'package:castasoft/modelos/foto_base64.dart';
 
+/// Ciclo de vida de un cruce (Cruces 2.0).
+/// - [enPostura]: hubo pisada/encaste y los huevos se están incubando.
+/// - [completada]: la camada ya nació (todos los cruces históricos).
+enum EstadoCruce {
+  enPostura('en_postura', 'En postura'),
+  completada('completada', 'Completada');
+
+  const EstadoCruce(this.valor, this.etiqueta);
+
+  /// Valor persistido en Firestore / backups JSON.
+  final String valor;
+
+  /// Texto para la UI.
+  final String etiqueta;
+
+  /// Retrocompatible: ausente, vacío o desconocido => [completada].
+  /// Así los cruces anteriores a Cruces 2.0 se leen como camada ya nacida.
+  static EstadoCruce desdeValor(dynamic valor) {
+    final texto = valor?.toString().trim().toLowerCase().replaceAll(RegExp(r'[\s_-]'), '') ?? '';
+    if (texto == 'enpostura' || texto == 'postura') return EstadoCruce.enPostura;
+    return EstadoCruce.completada;
+  }
+}
+
 class CruceModelo {
+  /// Duración orientativa de la incubación de huevos de gallina.
+  static const int diasIncubacion = 21;
+
   final String id;
   final String userId;
   final String padreId;
@@ -23,6 +50,20 @@ class CruceModelo {
   final String detalleMarca;
   final String? fotoPath;
   final String? notas;
+
+  // ==================== CRUCES 2.0 (todos opcionales / retrocompatibles) ====================
+  /// Estado del ciclo. `fechaCruce` significa siempre la fecha de pisada/encaste.
+  final EstadoCruce estado;
+
+  /// Huevos puestos a incubar (opcional). Si existe, nacidos <= huevos.
+  final int? huevosIncubados;
+
+  /// Fecha real de nacimiento de la camada (solo al completar).
+  final DateTime? fechaNacimiento;
+
+  /// Etapa de vida que tenía la madre antes de pasar a `Postura`, para
+  /// restaurarla al terminar (si es `null` se restaura `Madrilla`).
+  final String? etapaPreviaMadre;
 
   /// Bytes de la foto decodificados una sola vez (ver `Gallo.fotoBytes`).
   late final Uint8List? fotoBytes = decodificarFotoBase64(fotoPath);
@@ -48,34 +89,144 @@ class CruceModelo {
     required this.detalleMarca,
     this.fotoPath,
     this.notas,
+    this.estado = EstadoCruce.completada,
+    this.huevosIncubados,
+    this.fechaNacimiento,
+    this.etapaPreviaMadre,
   });
+
+  // ==================== GETTERS DERIVADOS (no se persisten) ====================
+  bool get estaEnPostura => estado == EstadoCruce.enPostura;
+  bool get esCamadaCompleta => estado == EstadoCruce.completada;
+
+  /// Eclosión estimada (orientativa): fecha de pisada + [diasIncubacion].
+  DateTime get fechaEclosionEstimada {
+    final base = DateTime(fechaCruce.year, fechaCruce.month, fechaCruce.day);
+    return DateTime(base.year, base.month, base.day + diasIncubacion);
+  }
+
+  /// Días calendario que faltan para la eclosión estimada respecto de [hoy].
+  /// Negativo si ya pasó. `null` si la camada no está en postura (los cruces
+  /// completados, incluidos los históricos, nunca muestran contador).
+  int? diasRestantesAl(DateTime hoy) {
+    if (!estaEnPostura) return null;
+    final dia = DateTime.utc(hoy.year, hoy.month, hoy.day);
+    final eclosion = fechaEclosionEstimada;
+    return DateTime.utc(eclosion.year, eclosion.month, eclosion.day).difference(dia).inDays;
+  }
+
+  int? get diasRestantes => diasRestantesAl(DateTime.now());
+
+  /// Copia con cambios (los campos anulables se reemplazan solo si se pasan).
+  CruceModelo copyWith({
+    EstadoCruce? estado,
+    String? etapaPreviaMadre,
+    bool limpiarEtapaPreviaMadre = false,
+  }) {
+    return CruceModelo(
+      id: id,
+      userId: userId,
+      padreId: padreId,
+      nombrePadre: nombrePadre,
+      madreId: madreId,
+      nombreMadre: nombreMadre,
+      fechaCruce: fechaCruce,
+      faseLunar: faseLunar,
+      cantidadPollitos: cantidadPollitos,
+      pollitosMuertos: pollitosMuertos,
+      pollitosVivos: pollitosVivos,
+      pollitosMachos: pollitosMachos,
+      pollitosHembras: pollitosHembras,
+      pataMarca: pataMarca,
+      detalleMarca: detalleMarca,
+      fotoPath: fotoPath,
+      notas: notas,
+      estado: estado ?? this.estado,
+      huevosIncubados: huevosIncubados,
+      fechaNacimiento: fechaNacimiento,
+      etapaPreviaMadre: limpiarEtapaPreviaMadre ? null : (etapaPreviaMadre ?? this.etapaPreviaMadre),
+    );
+  }
+
+  /// Texto de la ubicación del marcaje. Los valores actuales ya incluyen la
+  /// parte del cuerpo ("Pata Derecha", "Ala Izquierda"...); los muy antiguos
+  /// solo decían "Izquierda"/"Derecha".
+  static String normalizarPataMarca(String valor) {
+    switch (valor.trim()) {
+      case 'Izquierda':
+        return 'Pata Izquierda';
+      case 'Derecha':
+        return 'Pata Derecha';
+      case '':
+        return 'Sin Marca / Otro';
+      default:
+        return valor.trim();
+    }
+  }
 
   /// RN-02 (Coherencia Biológica) y RN-04 (Progenitores Obligatorios).
   /// Devuelve el mensaje de error o `null` si el cruce es válido.
+  ///
+  /// [cantidadNacidos] son los pollitos NACIDOS (antes se llamaba
+  /// `cantidadHuevos`, aunque siempre recibió los nacidos).
+  ///
+  /// Reglas por [estado] (Cruces 2.0):
+  /// - `enPostura`: solo RN-04 y huevos incubados no negativos (aún no hay camada).
+  /// - `completada`: RN-02 como siempre + `nacidos <= huevosIncubados` solo si
+  ///   [huevosIncubados] existe. [exigirFechaNacimiento] se activa únicamente al
+  ///   registrar un nacimiento (nunca al editar un cruce histórico).
   static String? validarReglasNegocio({
     required String? padreId,
     required String? madreId,
-    required int cantidadHuevos,
+    required int cantidadNacidos,
     required int pollitosMuertos,
     required int pollitosMachos,
     required int pollitosHembras,
+    EstadoCruce estado = EstadoCruce.completada,
+    int? huevosIncubados,
+    DateTime? fechaCruce,
+    DateTime? fechaNacimiento,
+    bool exigirFechaNacimiento = false,
   }) {
     if (padreId == null || padreId.isEmpty || madreId == null || madreId.isEmpty) {
       return 'Selecciona Padre y Madre';
     }
-    if (cantidadHuevos < 0 || pollitosMuertos < 0 || pollitosMachos < 0 || pollitosHembras < 0) {
+    if (huevosIncubados != null && huevosIncubados < 0) {
       return 'Las cantidades no pueden ser negativas';
     }
-    if (pollitosMuertos > cantidadHuevos) {
-      return mensajeMuertosExcedidos(pollitosMuertos, cantidadHuevos);
+    if (estado == EstadoCruce.enPostura) return null;
+
+    if (cantidadNacidos < 0 || pollitosMuertos < 0 || pollitosMachos < 0 || pollitosHembras < 0) {
+      return 'Las cantidades no pueden ser negativas';
     }
-    final int vivos = cantidadHuevos - pollitosMuertos;
+    if (huevosIncubados != null && cantidadNacidos > huevosIncubados) {
+      return mensajeNacidosExcedidos(cantidadNacidos, huevosIncubados);
+    }
+    if (pollitosMuertos > cantidadNacidos) {
+      return mensajeMuertosExcedidos(pollitosMuertos, cantidadNacidos);
+    }
+    final int vivos = cantidadNacidos - pollitosMuertos;
     final int sexados = pollitosMachos + pollitosHembras;
     if (sexados > vivos) {
       return mensajeSexadoExcedido(sexados, vivos);
     }
+    if (exigirFechaNacimiento && fechaNacimiento == null) {
+      return mensajeFechaNacimientoRequerida;
+    }
+    if (fechaNacimiento != null && fechaCruce != null && _soloDia(fechaNacimiento).isBefore(_soloDia(fechaCruce))) {
+      return mensajeNacimientoAntesDeCruce;
+    }
     return null;
   }
+
+  static DateTime _soloDia(DateTime f) => DateTime(f.year, f.month, f.day);
+
+  static String mensajeNacidosExcedidos(int nacidos, int huevos) =>
+      'Los pollitos nacidos ($nacidos) no pueden superar los huevos incubados ($huevos)';
+
+  static const String mensajeFechaNacimientoRequerida = 'Indica la fecha de nacimiento de la camada';
+  static const String mensajeNacimientoAntesDeCruce =
+      'La fecha de nacimiento no puede ser anterior a la fecha del cruce';
 
   static String mensajeMuertosExcedidos(int muertos, int nacidos) =>
       'No puedes registrar más bajas ($muertos) que los pollitos nacidos ($nacidos)';
@@ -101,14 +252,20 @@ class CruceModelo {
     return valido ? null : mensajeDetalleMarcaInvalido;
   }
 
-  /// Aplica [validarReglasNegocio] sobre esta instancia.
-  String? validar() => validarReglasNegocio(
+  /// Aplica [validarReglasNegocio] sobre esta instancia. Un cruce histórico
+  /// (`completada` sin campos nuevos) se valida exactamente como antes.
+  String? validar({bool exigirFechaNacimiento = false}) => validarReglasNegocio(
         padreId: padreId,
         madreId: madreId,
-        cantidadHuevos: cantidadPollitos,
+        cantidadNacidos: cantidadPollitos,
         pollitosMuertos: pollitosMuertos,
         pollitosMachos: pollitosMachos,
         pollitosHembras: pollitosHembras,
+        estado: estado,
+        huevosIncubados: huevosIncubados,
+        fechaCruce: fechaCruce,
+        fechaNacimiento: fechaNacimiento,
+        exigirFechaNacimiento: exigirFechaNacimiento,
       );
 
   // Convertir a Map (Para Firebase / Backup JSON)
@@ -131,6 +288,10 @@ class CruceModelo {
       'detalleMarca': detalleMarca,
       'fotoPath': fotoPath,
       'notas': notas,
+      'estado': estado.valor,
+      'huevosIncubados': huevosIncubados,
+      'fechaNacimiento': fechaNacimiento?.toIso8601String(),
+      'etapaPreviaMadre': etapaPreviaMadre,
     };
   }
 
@@ -143,6 +304,28 @@ class CruceModelo {
       return 0;
     }
 
+    int? toIntOpcional(dynamic val) {
+      if (val == null) return null;
+      if (val is int) return val;
+      if (val is num) return val.toInt();
+      return int.tryParse(val.toString().trim());
+    }
+
+    // Acepta ISO-8601 (formato propio), DateTime o Timestamp de Firestore.
+    DateTime? toFecha(dynamic val) {
+      if (val == null) return null;
+      if (val is DateTime) return val;
+      if (val is String) return DateTime.tryParse(val);
+      try {
+        final fecha = (val as dynamic).toDate();
+        if (fecha is DateTime) return fecha;
+      } catch (_) {/* no es Timestamp */}
+      return DateTime.tryParse(val.toString()); // comportamiento previo
+
+    }
+
+    final etapaPrevia = map['etapaPreviaMadre']?.toString().trim();
+
     return CruceModelo(
       id: map['id']?.toString() ?? '',
       userId: map['userId']?.toString() ?? '',
@@ -150,7 +333,7 @@ class CruceModelo {
       nombrePadre: map['nombrePadre']?.toString() ?? 'Desconocido',
       madreId: map['madreId']?.toString() ?? '',
       nombreMadre: map['nombreMadre']?.toString() ?? 'Desconocida',
-      fechaCruce: DateTime.tryParse(map['fechaCruce']?.toString() ?? '') ?? DateTime.now(),
+      fechaCruce: toFecha(map['fechaCruce']) ?? DateTime.now(),
       faseLunar: map['faseLunar']?.toString() ?? 'Creciente',
       cantidadPollitos: toInt(map['cantidadPollitos']),
       pollitosMuertos: toInt(map['pollitosMuertos']),
@@ -161,6 +344,11 @@ class CruceModelo {
       detalleMarca: map['detalleMarca']?.toString() ?? '',
       fotoPath: map['fotoPath']?.toString(),
       notas: map['notas']?.toString(),
+      // Cruces 2.0: ausentes en registros históricos => defaults seguros
+      estado: EstadoCruce.desdeValor(map['estado']),
+      huevosIncubados: toIntOpcional(map['huevosIncubados']),
+      fechaNacimiento: toFecha(map['fechaNacimiento']),
+      etapaPreviaMadre: (etapaPrevia == null || etapaPrevia.isEmpty) ? null : etapaPrevia,
     );
   }
 }

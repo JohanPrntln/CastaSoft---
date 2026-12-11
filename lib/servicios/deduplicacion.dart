@@ -91,12 +91,20 @@ class Deduplicacion {
   }
 
   /// Firma de un cruce; [remap] traduce IDs de padres (copia -> original).
+  ///
+  /// Cruces 2.0: incluye `estado` y `fechaNacimiento` (solo el día) para que
+  /// una postura y la camada completada de la misma pareja/fecha no se tomen
+  /// como duplicadas. Retrocompatible: un registro viejo se lee siempre como
+  /// `completada` sin fecha de nacimiento, así que todos los cruces antiguos
+  /// (en Firestore o en respaldos JSON) generan la misma firma entre sí.
   static String firmaCruce(CruceModelo c, [Map<String, String> remap = const {}]) {
     String progenitor(String id, String nombre) =>
         id.isNotEmpty ? 'id:${remap[id] ?? id}' : 'nombre:${_n(nombre)}';
+    final nacimiento = c.fechaNacimiento?.toIso8601String().substring(0, 10) ?? '';
     return '${progenitor(c.padreId, c.nombrePadre)}|${progenitor(c.madreId, c.nombreMadre)}|'
         '${c.fechaCruce.toIso8601String()}|${c.cantidadPollitos}|${c.pollitosMuertos}|'
-        '${c.pollitosMachos}|${c.pollitosHembras}|${_n(c.detalleMarca)}';
+        '${c.pollitosMachos}|${c.pollitosHembras}|${_n(c.detalleMarca)}|'
+        '${c.estado.valor}|$nacimiento';
   }
 
   // ==================== PARTE A: IMPORTACIÓN IDEMPOTENTE ====================

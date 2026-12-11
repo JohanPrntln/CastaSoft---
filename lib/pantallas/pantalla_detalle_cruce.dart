@@ -10,9 +10,19 @@ import 'package:castasoft/proveedores/cruces_proveedor.dart';
 import 'package:castasoft/pantallas/pantalla_formulario_cruce.dart';
 
 class PantallaDetalleCruce extends StatelessWidget {
+  /// Cruce con el que se abrió la pantalla. Se muestra la versión vigente del
+  /// proveedor (por id) para que el detalle no quede obsoleto tras editar.
   final CruceModelo cruce;
 
   const PantallaDetalleCruce({super.key, required this.cruce});
+
+  void _abrirFormulario(BuildContext context, CruceModelo actual, {bool registrarNacimiento = false}) {
+    // Ya no se hace `pop` al volver: el stream actualiza este mismo detalle,
+    // y si el usuario cancela la edición se queda donde estaba.
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => PantallaFormularioCruce(cruceEditar: actual, registrarNacimiento: registrarNacimiento),
+    ));
+  }
 
   // FUNCIÓN PARA EXPANDIR LA FOTO
   void _mostrarImagenGrande(BuildContext context, Uint8List bytes) {
@@ -51,7 +61,10 @@ class PantallaDetalleCruce extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const colorTema = Color(0xFF059669);
+    // Solo se reconstruye si cambia ESTE cruce (las instancias sin cambios se reutilizan)
+    final cruce = context.select<CrucesProveedor, CruceModelo?>((p) => p.obtenerCrucePorId(this.cruce.id)) ?? this.cruce;
     final fotoBytes = cruce.fotoBytes; // Memoizada en el modelo: O(1)
+    final formato = DateFormat('dd MMM yyyy');
 
     return Scaffold(
       backgroundColor: const Color(0xFFF1F5F9),
@@ -60,19 +73,9 @@ class PantallaDetalleCruce extends StatelessWidget {
         backgroundColor: colorTema,
         actions: [
           IconButton(
+            tooltip: 'Editar Cruce',
             icon: const Icon(Icons.edit),
-            onPressed: () {
-              final crucesProv = context.read<CrucesProveedor>();
-              final navigator = Navigator.of(context);
-              navigator.push(
-                MaterialPageRoute(
-                  builder: (_) => PantallaFormularioCruce(cruceEditar: cruce),
-                ),
-              ).then((_) {
-                crucesProv.cargarCruces();
-                if (context.mounted) navigator.pop();
-              });
-            },
+            onPressed: () => _abrirFormulario(context, cruce),
           )
         ],
       ),
@@ -113,11 +116,18 @@ class PantallaDetalleCruce extends StatelessWidget {
                     style: GoogleFonts.poppins(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.blueGrey.shade900),
                   ),
                   Text(
-                    'Fecha: ${DateFormat('dd MMM yyyy').format(cruce.fechaCruce)}',
+                    cruce.fechaNacimiento != null
+                        ? 'Pisada: ${formato.format(cruce.fechaCruce)} · Nacimiento: ${formato.format(cruce.fechaNacimiento!)}'
+                        : 'Fecha: ${formato.format(cruce.fechaCruce)}',
                     style: TextStyle(color: Colors.grey.shade600),
                   ),
+                  const SizedBox(height: 8),
+                  _chipEstado(cruce),
                   const SizedBox(height: 20),
 
+                  if (cruce.estaEnPostura) ...[
+                    _buildTarjetaPostura(context, cruce, formato),
+                  ] else ...[
                   // 3. TARJETA DE ESTADÍSTICAS (Actualizada)
                   Card(
                     elevation: 4,
@@ -129,10 +139,26 @@ class PantallaDetalleCruce extends StatelessWidget {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('Total Huevos/Nacidos', style: TextStyle(color: Colors.grey.shade600)),
+                              Text('Pollitos nacidos', style: TextStyle(color: Colors.grey.shade600)),
                               Text('${cruce.cantidadPollitos}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
                             ],
                           ),
+                          if (cruce.huevosIncubados != null) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              key: const Key('fila-huevos'),
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Huevos incubados', style: TextStyle(color: Colors.grey.shade600)),
+                                Text(
+                                  cruce.huevosIncubados! > 0
+                                      ? '${cruce.huevosIncubados} (${(cruce.cantidadPollitos * 100 / cruce.huevosIncubados!).round()}% eclosión)'
+                                      : '${cruce.huevosIncubados}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                          ],
                           const Divider(),
                           const SizedBox(height: 10),
                           
@@ -161,16 +187,17 @@ class PantallaDetalleCruce extends StatelessWidget {
 
                   const SizedBox(height: 20),
 
-                  // 4. DETALLES DE MARCA
+                  // 4. DETALLES DE MARCA (las opciones ya incluyen "Pata"/"Ala")
                   _buildInfoCard(
                     'Identificación',
                     Icons.tag,
                     [
-                      _filaInfo('Ubicación:', 'Pata ${cruce.pataMarca}'),
+                      _filaInfo('Ubicación:', CruceModelo.normalizarPataMarca(cruce.pataMarca)),
                       _filaInfo('Marca:', cruce.detalleMarca),
                       _filaInfo('Fase Lunar:', cruce.faseLunar),
                     ],
                   ),
+                  ],
 
                   const SizedBox(height: 20),
 
@@ -180,6 +207,68 @@ class PantallaDetalleCruce extends StatelessWidget {
                       Text(cruce.notas!, style: const TextStyle(height: 1.5)),
                     ]),
                 ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _chipEstado(CruceModelo cruce) {
+    final enPostura = cruce.estaEnPostura;
+    final color = enPostura ? Colors.orange.shade800 : const Color(0xFF059669);
+    return Container(
+      key: const Key('chip-estado-cruce'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Text(enPostura ? '🥚 En postura' : '🐣 Camada completada',
+          style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12)),
+    );
+  }
+
+  Widget _buildTarjetaPostura(BuildContext context, CruceModelo cruce, DateFormat formato) {
+    final dias = cruce.diasRestantes ?? 0;
+    final String contador;
+    if (dias > 0) {
+      contador = dias == 1 ? 'Falta 1 día' : 'Faltan $dias días';
+    } else if (dias == 0) {
+      contador = 'Eclosión estimada hoy';
+    } else {
+      contador = 'Eclosión estimada vencida (hace ${-dias} d)';
+    }
+    final transcurridos = (CruceModelo.diasIncubacion - dias).clamp(0, CruceModelo.diasIncubacion);
+    return Card(
+      key: const Key('tarjeta-postura'),
+      elevation: 4,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(contador, style: GoogleFonts.poppins(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.teal.shade800)),
+            Text('Eclosión estimada ≈ ${formato.format(cruce.fechaEclosionEstimada)} (orientativo, ${CruceModelo.diasIncubacion} días)',
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 12.5)),
+            const SizedBox(height: 12),
+            _buildBarraProgreso('Incubación (días)', transcurridos, CruceModelo.diasIncubacion, Colors.teal),
+            const Divider(height: 30),
+            _filaInfo('Huevos:', cruce.huevosIncubados?.toString() ?? 'Sin registrar'),
+            _filaInfo('Fase Lunar:', cruce.faseLunar),
+            if (cruce.etapaPreviaMadre != null) _filaInfo('Etapa previa madre:', cruce.etapaPreviaMadre!),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                key: const Key('detalle-registrar-nacimiento'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+                onPressed: () => _abrirFormulario(context, cruce, registrarNacimiento: true),
+                icon: const FaIcon(FontAwesomeIcons.dove, size: 16, color: Colors.white),
+                label: const Text('Registrar nacimiento'),
               ),
             ),
           ],
@@ -277,4 +366,4 @@ class PantallaDetalleCruce extends StatelessWidget {
       ),
     );
   }
-}
+}

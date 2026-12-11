@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:castasoft/componentes/selector_foto.dart';
 import 'package:castasoft/componentes/selector_progenitor.dart';
 
+import 'package:castasoft/modelos/ciclo_postura.dart';
 import 'package:castasoft/modelos/gallo_modelo.dart';
 import 'package:castasoft/modelos/cruce_modelo.dart';
 import 'package:castasoft/proveedores/cruces_proveedor.dart';
@@ -19,9 +20,17 @@ import 'package:castasoft/componentes/icono_adaptativo.dart';
 class PantallaFormularioCruce extends StatefulWidget {
   final CruceModelo? cruceEditar; 
 
+  /// Abre un cruce `enPostura` directamente en modo "Registrar nacimiento".
+  final bool registrarNacimiento;
+
   /// Reemplaza a `ImagePicker` en pruebas automatizadas.
   final SeleccionarImagen? seleccionarImagen;
-  const PantallaFormularioCruce({super.key, this.cruceEditar, this.seleccionarImagen});
+  const PantallaFormularioCruce({
+    super.key,
+    this.cruceEditar,
+    this.registrarNacimiento = false,
+    this.seleccionarImagen,
+  });
 
   @override
   State<PantallaFormularioCruce> createState() => _PantallaFormularioCruceState();
@@ -33,6 +42,8 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
   final _claveMuertos = GlobalKey<FormFieldState<String>>();
   final _claveMachos = GlobalKey<FormFieldState<String>>();
   final _claveHembras = GlobalKey<FormFieldState<String>>();
+  final _claveNacidos = GlobalKey<FormFieldState<String>>();
+  final _claveFechaNacimiento = GlobalKey<FormFieldState<String>>();
   final Color _colorTema = const Color(0xFF059669);
 
   // Controladores
@@ -44,6 +55,8 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
   final _ctrlMarca = TextEditingController();
   final _ctrlNotas = TextEditingController();
   final _ctrlFecha = TextEditingController();
+  final _ctrlFechaNacimiento = TextEditingController();
+  final _ctrlHuevos = TextEditingController();
 
   // Variables
   String? _padreId;
@@ -64,12 +77,29 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
     'Sin Marca / Otro'
   ];
 
+  /// Fecha de pisada / encaste (`fechaCruce`).
   DateTime _fechaSeleccionada = DateTime.now();
+  DateTime? _fechaNacimiento;
+
+  /// Cruces 2.0: un cruce nuevo empieza "En postura" (incubando).
+  EstadoCruce _estado = EstadoCruce.enPostura;
   Uint8List? _fotoNuevaBytes; // Foto recién tomada/elegida (aún sin guardar)
   String? _fotoActualBase64; 
   Uint8List? _fotoActualBytes; // Decodificada una sola vez (memoizada en el modelo)
   bool _guardando = false;
   bool _esEdicion = false;
+
+  static final DateFormat _formatoFecha = DateFormat('dd/MM/yyyy');
+
+  bool get _enPostura => _estado == EstadoCruce.enPostura;
+
+  /// Cruce que se estaba incubando (o nuevo): se puede elegir el modo.
+  /// Un cruce histórico ya completado se edita exactamente como antes.
+  bool get _puedeElegirEstado => !_esEdicion || widget.cruceEditar!.estaEnPostura;
+
+  /// Registrar el nacimiento de una camada (nuevo o desde postura): solo aquí
+  /// se exige la fecha de nacimiento. Nunca al editar un cruce histórico.
+  bool get _completandoCamada => !_enPostura && _puedeElegirEstado;
 
   @override
   void initState() {
@@ -77,8 +107,53 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
     if (widget.cruceEditar != null) {
       _cargarDatosEdicion();
     } else {
-      _ctrlFecha.text = DateFormat('dd/MM/yyyy').format(_fechaSeleccionada);
+      _ctrlFecha.text = _formatoFecha.format(_fechaSeleccionada);
     }
+  }
+
+  @override
+  void dispose() {
+    for (final c in [
+      _ctrlCantidad, _ctrlMuertos, _ctrlMachos, _ctrlHembras, _ctrlMarca, _ctrlNotas, _ctrlFecha,
+      _ctrlFechaNacimiento, _ctrlHuevos,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _cambiarEstado(EstadoCruce estado) {
+    setState(() {
+      _estado = estado;
+      // Al registrar el nacimiento se propone hoy (editable)
+      if (_completandoCamada && _fechaNacimiento == null) {
+        _asignarFechaNacimiento(_hoyNoAntesDe(_fechaSeleccionada));
+      }
+    });
+  }
+
+  static DateTime _soloDia(DateTime f) => DateTime(f.year, f.month, f.day);
+
+  static DateTime _hoyNoAntesDe(DateTime minimo) {
+    final hoy = _soloDia(DateTime.now());
+    return hoy.isBefore(_soloDia(minimo)) ? _soloDia(minimo) : hoy;
+  }
+
+  void _asignarFechaNacimiento(DateTime? fecha) {
+    _fechaNacimiento = fecha;
+    _ctrlFechaNacimiento.text = fecha == null ? '' : _formatoFecha.format(fecha);
+  }
+
+  /// `showDatePicker` sin asserts con datos históricos: `firstDate` nunca es
+  /// posterior a la fecha guardada (cruces de antes de 2020) y `lastDate`
+  /// nunca anterior (relojes desfasados / datos futuros).
+  Future<DateTime?> _elegirFecha(DateTime? actual, {DateTime? minimo}) {
+    final hoy = _soloDia(DateTime.now());
+    final inicial = _soloDia(actual ?? hoy);
+    var primera = _soloDia(minimo ?? DateTime(2020));
+    if (inicial.isBefore(primera)) primera = inicial;
+    final ultima = inicial.isAfter(hoy) ? inicial : hoy;
+    return showDatePicker(context: context, initialDate: inicial, firstDate: primera, lastDate: ultima);
   }
 
   void _cargarDatosEdicion() {
@@ -87,10 +162,17 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
     _padreId = c.padreId;
     _madreId = c.madreId;
     _fechaSeleccionada = c.fechaCruce;
-    _ctrlFecha.text = DateFormat('dd/MM/yyyy').format(c.fechaCruce);
+    _ctrlFecha.text = _formatoFecha.format(c.fechaCruce);
+    _estado = (widget.registrarNacimiento && c.estaEnPostura) ? EstadoCruce.completada : c.estado;
+    _ctrlHuevos.text = c.huevosIncubados?.toString() ?? '';
+    _asignarFechaNacimiento(c.fechaNacimiento);
+    if (_completandoCamada && _fechaNacimiento == null) {
+      _asignarFechaNacimiento(_hoyNoAntesDe(c.fechaCruce));
+    }
     // Valores antiguos ('Llena', 'Nueva'...) se mapean a las 8 fases oficiales
     _faseLunar = Gallo.normalizarFaseLunar(c.faseLunar);
-    _ctrlCantidad.text = c.cantidadPollitos.toString();
+    // Una postura aún no tiene camada: los nacidos se llenan al registrarla
+    _ctrlCantidad.text = c.estaEnPostura ? '' : c.cantidadPollitos.toString();
     _ctrlMuertos.text = c.pollitosMuertos.toString();
     _ctrlMachos.text = c.pollitosMachos.toString();
     _ctrlHembras.text = c.pollitosHembras.toString();
@@ -127,19 +209,27 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
   Future<void> _guardar() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final int total = int.tryParse(_ctrlCantidad.text.trim()) ?? 0;
-    final int muertos = int.tryParse(_ctrlMuertos.text.trim()) ?? 0;
-    final int machos = int.tryParse(_ctrlMachos.text.trim()) ?? 0;
-    final int hembras = int.tryParse(_ctrlHembras.text.trim()) ?? 0;
+    // En postura aún no hay camada: los conteos se guardan en 0
+    final int total = _enPostura ? 0 : _nacidos;
+    final int muertos = _enPostura ? 0 : _muertos;
+    final int machos = _enPostura ? 0 : _entero(_ctrlMachos);
+    final int hembras = _enPostura ? 0 : _entero(_ctrlHembras);
+    final int? huevos = _huevos;
+    final DateTime? fechaNacimiento = _enPostura ? null : _fechaNacimiento;
 
     // RN-02 (coherencia biológica) + RN-04 (progenitores obligatorios)
     final String? errorReglas = CruceModelo.validarReglasNegocio(
       padreId: _padreId,
       madreId: _madreId,
-      cantidadHuevos: total,
+      cantidadNacidos: total,
       pollitosMuertos: muertos,
       pollitosMachos: machos,
       pollitosHembras: hembras,
+      estado: _estado,
+      huevosIncubados: huevos,
+      fechaCruce: _fechaSeleccionada,
+      fechaNacimiento: fechaNacimiento,
+      exigirFechaNacimiento: _completandoCamada,
     );
     if (errorReglas != null) {
       _mostrarError(errorReglas);
@@ -153,6 +243,7 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
     final crucesProv = context.read<CrucesProveedor>();
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
+    final eraPostura = widget.cruceEditar?.estaEnPostura ?? false;
 
     setState(() => _guardando = true);
 
@@ -162,8 +253,6 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
           ?? (_esEdicion ? widget.cruceEditar!.nombrePadre : 'Desconocido');
       final String nombreM = gallosProv.obtenerGalloPorId(_madreId!)?.nombreMostrar
           ?? (_esEdicion ? widget.cruceEditar!.nombreMadre : 'Desconocida');
-
-      final user = FirebaseAuth.instance.currentUser;
 
       String? fotoFinal;
       // Lógica: Si hay imagen nueva, úsala. Si no hay nueva pero hay vieja, usa vieja. Si ambas son null (porque se borró), manda null.
@@ -175,7 +264,8 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
 
       final cruceModelo = CruceModelo(
         id: _esEdicion ? widget.cruceEditar!.id : const Uuid().v4(),
-        userId: _esEdicion ? widget.cruceEditar!.userId : user?.uid ?? '', // El proveedor reinyecta el UID activo (RN-05)
+        // El proveedor reinyecta el UID activo (RN-05)
+        userId: _esEdicion ? widget.cruceEditar!.userId : FirebaseAuth.instance.currentUser?.uid ?? '',
         padreId: _padreId!,
         nombrePadre: nombreP,
         madreId: _madreId!,
@@ -191,18 +281,34 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
         detalleMarca: _ctrlMarca.text.trim(),
         fotoPath: fotoFinal,
         notas: _ctrlNotas.text.trim(),
+        estado: _estado,
+        huevosIncubados: huevos,
+        fechaNacimiento: fechaNacimiento,
+        // El proveedor la recalcula según las reglas de etapa de la madre
+        etapaPreviaMadre: widget.cruceEditar?.etapaPreviaMadre,
       );
 
-      // Sin red responde en <= 2.5 s con `confirmado == false` (cola offline)
-      final bool confirmado = _esEdicion
-          ? await crucesProv.actualizarCruce(cruceModelo)
-          : await crucesProv.agregarCruce(cruceModelo);
+      // Sin red responde en <= 2.5 s con `confirmado == false` (cola offline).
+      // El cruce y el cambio de etapa de la madre van en un solo lote atómico.
+      final resultado = _esEdicion
+          ? await crucesProv.actualizarCruce(cruceModelo, obtenerGallo: gallosProv.obtenerGalloPorId)
+          : await crucesProv.agregarCruce(cruceModelo, obtenerGallo: gallosProv.obtenerGalloPorId);
 
+      final String accion;
+      if (eraPostura && !_enPostura) {
+        accion = 'Nacimiento registrado';
+      } else if (_esEdicion) {
+        accion = 'Cruce actualizado';
+      } else {
+        accion = _enPostura ? 'Postura registrada' : 'Cruce registrado';
+      }
+      final textoBase = resultado.confirmado
+          ? accion
+          : '$accion sin conexión: se sincronizará al volver el internet';
       messenger.showSnackBar(SnackBar(
-        content: Text(confirmado
-            ? (_esEdicion ? 'Cruce actualizado' : 'Cruce registrado')
-            : 'Cruce guardado sin conexión: se sincronizará al volver el internet'),
-        backgroundColor: confirmado ? Colors.green : Colors.orange.shade800,
+        content: Text([textoBase, ...resultado.mensajes].join('\n')),
+        backgroundColor: resultado.confirmado ? Colors.green : Colors.orange.shade800,
+        duration: Duration(seconds: resultado.mensajes.isEmpty ? 4 : 6),
       ));
       if (mounted) navigator.pop();
     } catch (e) {
@@ -215,15 +321,31 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
   static int _entero(TextEditingController c) => int.tryParse(c.text.trim()) ?? 0;
 
   int get _nacidos => _entero(_ctrlCantidad);
+  int? get _huevos => _ctrlHuevos.text.trim().isEmpty ? null : int.tryParse(_ctrlHuevos.text.trim());
   int get _muertos => _entero(_ctrlMuertos);
   int get _vivos => (_nacidos - _muertos).clamp(0, 999);
   int get _sexados => _entero(_ctrlMachos) + _entero(_ctrlHembras);
 
   void _revalidarConteos() {
     setState(() {});
-    for (final clave in [_claveMuertos, _claveMachos, _claveHembras]) {
+    for (final clave in [_claveNacidos, _claveMuertos, _claveMachos, _claveHembras]) {
       clave.currentState?.validate();
     }
+  }
+
+  String? _validarNacidos(String? v) {
+    if (v == null || v.trim().isEmpty) return 'Requerido';
+    final huevos = _huevos;
+    if (huevos != null && _nacidos > huevos) return CruceModelo.mensajeNacidosExcedidos(_nacidos, huevos);
+    return null;
+  }
+
+  String? _validarFechaNacimiento(String? _) {
+    if (_fechaNacimiento == null) return _completandoCamada ? 'Requerido' : null;
+    if (_soloDia(_fechaNacimiento!).isBefore(_soloDia(_fechaSeleccionada))) {
+      return CruceModelo.mensajeNacimientoAntesDeCruce;
+    }
+    return null;
   }
 
   String? _validarMuertos(String? v) {
@@ -295,13 +417,130 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
     ));
   }
 
+  /// Fecha de pisada + luna (comunes a ambos modos).
+  Widget _filaFechaLuna() => _par(
+        TextFormField(
+          key: const Key('campo-fecha-cruce'),
+          controller: _ctrlFecha,
+          readOnly: true,
+          decoration: _inputDeco('Fecha del cruce (pisada) *', FontAwesomeIcons.calendar),
+          onTap: () async {
+            final d = await _elegirFecha(_fechaSeleccionada);
+            if (d != null && mounted) {
+              setState(() {
+                _fechaSeleccionada = d;
+                _ctrlFecha.text = _formatoFecha.format(d);
+              });
+              _claveFechaNacimiento.currentState?.validate();
+            }
+          },
+        ),
+        DropdownButtonFormField<String>(
+          key: ValueKey('luna-$_faseLunar'),
+          isExpanded: true,
+          initialValue: _faseLunar,
+          items: Gallo.opcionesFaseLunar(_faseLunar)
+              .map((l) => DropdownMenuItem(value: l, child: _textoOpcion(l)))
+              .toList(),
+          onChanged: (v) => setState(() => _faseLunar = v),
+          decoration: _inputDeco('Luna', FontAwesomeIcons.moon),
+        ),
+        corte: 420,
+      );
+
+  Widget _campoHuevos() => TextFormField(
+        key: const Key('campo-huevos'),
+        controller: _ctrlHuevos,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        maxLength: 3,
+        decoration: _inputDeco('Huevos incubados', FontAwesomeIcons.egg)
+            .copyWith(helperText: 'Opcional'),
+        onChanged: (_) => _revalidarConteos(),
+      );
+
+  Widget _campoFechaNacimiento() => TextFormField(
+        key: _claveFechaNacimiento,
+        controller: _ctrlFechaNacimiento,
+        readOnly: true,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        validator: _validarFechaNacimiento,
+        decoration: _inputDeco(
+          _completandoCamada ? 'Fecha de nacimiento *' : 'Fecha de nacimiento',
+          FontAwesomeIcons.calendarCheck,
+        ),
+        onTap: () async {
+          final d = await _elegirFecha(_fechaNacimiento ?? _hoyNoAntesDe(_fechaSeleccionada),
+              minimo: _fechaSeleccionada);
+          if (d != null && mounted) {
+            setState(() => _asignarFechaNacimiento(d));
+            _claveFechaNacimiento.currentState?.validate();
+          }
+        },
+      );
+
+  Widget _selectorEstado() {
+    return _buildCard('📋 Estado del Cruce', [
+      SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<EstadoCruce>(
+          key: const Key('selector-estado'),
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: EstadoCruce.enPostura, icon: FaIcon(FontAwesomeIcons.egg, size: 14), label: Text('En postura')),
+            ButtonSegment(value: EstadoCruce.completada, icon: FaIcon(FontAwesomeIcons.dove, size: 14), label: Text('Camada nacida')),
+          ],
+          selected: {_estado},
+          onSelectionChanged: (s) => _cambiarEstado(s.first),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        _enPostura
+            ? 'Registra la pisada ahora; cuando nazcan los pollitos usa "Registrar nacimiento".'
+            : 'Registra la camada ya nacida con sus conteos.',
+        style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+      ),
+    ]);
+  }
+
+  Widget _avisoInformativo(String texto, {Key? key, Color color = Colors.orange}) => Container(
+        key: key,
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.info_outline, size: 18, color: color),
+            const SizedBox(width: 8),
+            Expanded(child: Text(texto, style: const TextStyle(fontSize: 12.5))),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final gallos = context.watch<GallosProveedor>().gallos;
+    // Re-pisada: aviso informativo, nunca bloquea. `select` solo reconstruye
+    // el formulario si cambia el texto del aviso, no ante cualquier cruce.
+    final avisoPosturas = context.select<CrucesProveedor, String?>((p) => _enPostura
+        ? ReglasEtapaMadre.avisoPosturasActivas(p.cruces, _madreId, excluirId: widget.cruceEditar?.id)
+        : null);
+    final eclosion = DateTime(_fechaSeleccionada.year, _fechaSeleccionada.month,
+        _fechaSeleccionada.day + CruceModelo.diasIncubacion);
+    final registrandoNacimiento = widget.cruceEditar?.estaEnPostura == true && !_enPostura;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_esEdicion ? 'Editar Cruce' : 'Nuevo Cruce Genético'),
+        title: Text(registrandoNacimiento
+            ? 'Registrar Nacimiento'
+            : (_esEdicion ? 'Editar Cruce' : 'Nuevo Cruce Genético')),
         backgroundColor: _colorTema,
       ),
       body: _guardando 
@@ -320,6 +559,10 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
                           style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.grey)),
                     ),
                   ),
+                  if (_puedeElegirEstado) ...[
+                    _selectorEstado(),
+                    const SizedBox(height: 20),
+                  ],
                   _buildCard('🧬 Los Padres', [
                     // Selector modal con buscador en RAM (ver selector_progenitor.dart)
                     CampoProgenitor(
@@ -343,50 +586,41 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
                       onChanged: (id) => setState(() => _madreId = id),
                       validator: (v) => (v == null || v.isEmpty) ? 'Selecciona la madre' : null,
                     ),
+                    if (avisoPosturas != null)
+                      _avisoInformativo(avisoPosturas, key: const Key('aviso-repisada')),
                   ]),
 
                   const SizedBox(height: 20),
 
+                  if (_enPostura)
+                    _buildCard('🥚 Postura e Incubación', [
+                      _filaFechaLuna(),
+                      const SizedBox(height: 15),
+                      _campoHuevos(),
+                      _avisoInformativo(
+                        'Eclosión estimada ≈ ${DateFormat('dd MMM yyyy').format(eclosion)} '
+                        '(${CruceModelo.diasIncubacion} días desde la pisada, orientativo).',
+                        key: const Key('info-eclosion'),
+                        color: _colorTema,
+                      ),
+                    ])
+                  else ...[
                   _buildCard('🐣 Estadísticas de la Camada', [
-                    _par(
-                      TextFormField(
-                          controller: _ctrlFecha,
-                          readOnly: true,
-                          decoration: _inputDeco('Fecha del Cruce / Nacimiento *', FontAwesomeIcons.calendar),
-                          onTap: () async {
-                            final d = await showDatePicker(context: context, initialDate: _fechaSeleccionada, firstDate: DateTime(2020), lastDate: DateTime.now());
-                            if (d != null) {
-                              setState(() {
-                                _fechaSeleccionada = d;
-                                _ctrlFecha.text = DateFormat('dd/MM/yyyy').format(d);
-                              });
-                            }
-                          },
-                        ),
-                      DropdownButtonFormField<String>(
-                          key: ValueKey('luna-$_faseLunar'),
-                          isExpanded: true,
-                          initialValue: _faseLunar,
-                          items: Gallo.opcionesFaseLunar(_faseLunar)
-                              .map((l) => DropdownMenuItem(value: l, child: _textoOpcion(l)))
-                              .toList(),
-                          onChanged: (v) => setState(() => _faseLunar = v),
-                          decoration: _inputDeco('Luna', FontAwesomeIcons.moon),
-                        ),
-                      corte: 420,
-                    ),
+                    _filaFechaLuna(),
+                    const SizedBox(height: 15),
+                    _par(_campoFechaNacimiento(), _campoHuevos(), corte: 420),
                     const SizedBox(height: 15),
                     
                     _par(
                           TextFormField(
-                            key: const Key('campo-nacidos'),
+                            key: _claveNacidos,
                             controller: _ctrlCantidad,
                             keyboardType: TextInputType.number,
                             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                             maxLength: 3,
                             autovalidateMode: AutovalidateMode.onUserInteraction,
-                            decoration: _inputDeco('Pollitos Nacidos *', FontAwesomeIcons.egg),
-                            validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null,
+                            decoration: _inputDeco('Pollitos Nacidos *', FontAwesomeIcons.dove),
+                            validator: _validarNacidos,
                             onChanged: (_) => _revalidarConteos(),
                           ),
                           TextFormField(
@@ -469,6 +703,7 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
                         ),
                       ),
                   ]),
+                  ],
 
                   const SizedBox(height: 20),
 
@@ -494,7 +729,11 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(backgroundColor: _colorTema),
                       onPressed: _guardando ? null : _guardar,
-                      child: Text(_esEdicion ? 'ACTUALIZAR DATOS' : 'GUARDAR CRUCE', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      child: Text(
+                          registrandoNacimiento
+                              ? 'REGISTRAR NACIMIENTO'
+                              : (_esEdicion ? 'ACTUALIZAR DATOS' : (_enPostura ? 'GUARDAR POSTURA' : 'GUARDAR CRUCE')),
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                     ),
                   )
                 ],
@@ -550,4 +789,4 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
     );
   }
-}
+}

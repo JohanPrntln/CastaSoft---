@@ -3,6 +3,7 @@ import 'dart:io' show File;
 import 'package:flutter/foundation.dart';
 import 'package:castasoft/modelos/cruce_modelo.dart';
 import 'package:castasoft/modelos/gallo_modelo.dart';
+import 'package:castasoft/proveedores/fusion_snapshot.dart';
 import 'package:castasoft/servicios/deduplicacion.dart';
 import 'package:castasoft/servicios/servicio_firestore.dart'; 
 
@@ -54,23 +55,38 @@ class GallosProveedor extends ChangeNotifier {
 
     _gallosSubscription = _servicioFirestore.gallosEnTiempoReal().listen(
       (snapshot) {
-        final List<Gallo> listaTemporal = [];
-        for (var doc in snapshot.docs) {
-          try {
-            Map<String, dynamic> data = doc.data();
-            data['id'] = doc.id;
-            if (!data.containsKey('userId')) {
-               data['userId'] = _servicioFirestore.uidUsuarioActual;
+        final cronometro = Stopwatch()..start();
+        final cambiados = {for (final c in snapshot.docChanges) c.doc.id};
+        // Sin cambios reales: no se reconstruye la UI (ni se re-decodifican fotos)
+        if (_datosCargados && cambiados.isEmpty) return;
+        final docs = {for (final d in snapshot.docs) d.id: d};
+        // Solo se parsean los documentos que cambiaron; el resto conserva su
+        // instancia (y su foto ya decodificada: `MemoryImage` la reutiliza).
+        final List<Gallo> listaTemporal = fusionarSnapshot<Gallo>(
+          idsEnOrden: docs.keys.toList(),
+          idsCambiados: cambiados,
+          previos: _indicePorId,
+          parsear: (id) {
+            try {
+              final Map<String, dynamic> data = docs[id]!.data();
+              data['id'] = id;
+              if (!data.containsKey('userId')) {
+                data['userId'] = _servicioFirestore.uidUsuarioActual;
+              }
+              return Gallo.fromMap(data);
+            } catch (error) {
+              debugPrint('🔴 ERROR cargando gallo $id: $error');
+              return null;
             }
-            listaTemporal.add(Gallo.fromMap(data));
-          } catch (error) {
-            debugPrint('🔴 ERROR cargando gallo ${doc.id}: $error');
-          }
-        }
+          },
+        );
         _gallos = listaTemporal;
         _indicePorId = {for (final g in listaTemporal) g.id: g};
         _datosCargados = true;
         notifyListeners();
+        if (kDebugMode) {
+          debugPrint('⏱️ Gallos: ${cambiados.length} cambio(s) de ${docs.length} procesados en ${cronometro.elapsedMilliseconds} ms');
+        }
       },
       onError: (error) {
         debugPrint('⚠️ Error Firestore: $error');

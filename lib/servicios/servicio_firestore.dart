@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+import 'package:castasoft/modelos/ciclo_postura.dart';
 import 'package:castasoft/modelos/gallo_modelo.dart'; // Importamos el modelo por si acaso
 import 'package:castasoft/servicios/deduplicacion.dart';
 
@@ -34,13 +35,17 @@ class ServicioFirestore {
   /// la escritura quedó pendiente de sincronizar. Los errores reales (p. ej.
   /// `permission-denied`) dentro del plazo se propagan normalmente.
   static Future<bool> confirmarEscritura(Future<void> escritura) async {
+    final cronometro = Stopwatch()..start();
     try {
       await escritura.timeout(tiempoMaximoEsperaServidor);
+      if (kDebugMode) debugPrint('⏱️ Escritura confirmada por el servidor en ${cronometro.elapsedMilliseconds} ms');
       return true;
     } on TimeoutException {
       // La operación sigue viva en la cola local; si luego falla, solo se registra.
       unawaited(escritura.then(
-        (_) {},
+        (_) {
+          if (kDebugMode) debugPrint('⏱️ Escritura confirmada TARDE (${cronometro.elapsedMilliseconds} ms): no era falta de red');
+        },
         onError: (Object e) => debugPrint('⚠️ Escritura offline rechazada al sincronizar: $e'),
       ));
       return false;
@@ -88,6 +93,22 @@ class ServicioFirestore {
         .collection('gallos')
         .where('userId', isEqualTo: uidUsuarioActual)
         .get();
+  }
+
+  /// Escucha en TIEMPO REAL los cruces del usuario (RN-05).
+  ///
+  /// Sin `orderBy('fechaCruce')`: Firestore excluye en silencio los documentos
+  /// que no tienen el campo usado para ordenar, así que los cruces muy antiguos
+  /// sin fecha desaparecerían. El orden se aplica en memoria (RAM).
+  Stream<QuerySnapshot<Map<String, dynamic>>> crucesEnTiempoReal() {
+    if (!estaAutenticado) return const Stream.empty();
+    return _firestore.collection('cruces').where('userId', isEqualTo: uidUsuarioActual).snapshots();
+  }
+
+  /// Lectura puntual de todos los cruces del usuario (sin `orderBy`, ver arriba).
+  Future<QuerySnapshot<Map<String, dynamic>>> obtenerCruces() async {
+    if (!estaAutenticado) throw Exception('No autenticado');
+    return _firestore.collection('cruces').where('userId', isEqualTo: uidUsuarioActual).get();
   }
 
   // ==================== ESCRITURA DE DATOS ====================
@@ -148,6 +169,38 @@ class ServicioFirestore {
       operaciones.skip(i).take(450).forEach((op) => op(lote));
       await confirmarEscritura(lote.commit());
     }
+  }
+
+  /// Cruces 2.0: escribe el cruce y los cambios de etapa de la madre en UN
+  /// solo `WriteBatch` (todo o nada) con un solo [confirmarEscritura].
+  ///
+  /// - [datosCruce] con [crear] => `set`; sin [crear] => `update`.
+  /// - [datosCruce] `null` => se elimina el cruce [cruceId].
+  /// - Cada [CambioEtapaMadre] actualiza SOLO `etapaVida` (y la marca de
+  ///   tiempo): nunca reescribe el documento del gallo.
+  Future<bool> escribirCruceConEtapas({
+    required String cruceId,
+    Map<String, dynamic>? datosCruce,
+    bool crear = false,
+    List<CambioEtapaMadre> cambiosEtapa = const [],
+  }) async {
+    if (!estaAutenticado) throw Exception('Debes iniciar sesión');
+    final lote = _firestore.batch();
+    final docCruce = _firestore.collection('cruces').doc(cruceId);
+    if (datosCruce == null) {
+      lote.delete(docCruce);
+    } else {
+      final datos = {...datosCruce, 'userId': uidUsuarioActual}; // RN-05
+      crear ? lote.set(docCruce, datos) : lote.update(docCruce, datos);
+    }
+    final ahora = DateTime.now().toIso8601String();
+    for (final cambio in cambiosEtapa) {
+      lote.update(_firestore.collection('gallos').doc(cambio.galloId), {
+        'etapaVida': cambio.etapaNueva,
+        'fechaActualizacion': ahora,
+      });
+    }
+    return confirmarEscritura(lote.commit());
   }
 
   // === MÉTODO DE COMPATIBILIDAD (Por si el proveedor usa guardarGallo) ===
