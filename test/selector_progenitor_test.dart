@@ -224,7 +224,8 @@ void main() {
         await tester.tap(find.text('Padre *'));
         await tester.pumpAndSettle();
         await abrirFiltros(tester);
-        for (final etapa in ['Todas', '⭐ Recomendadas', 'Cría', 'Pollos crestones', 'Muda', 'Padrote', 'Combate', 'Otras',
+        // Sin "Recomendadas" (la ⭐ marca Padrote) y sin "Otras" (no hay etapas fuera de catálogo)
+        for (final etapa in ['Todas', 'Cría', 'Pollos crestones', 'Muda', '⭐ Padrote', 'Combate',
                              'Todos', 'Activo', 'Vendido', 'Baja', 'Retirado']) {
           final chip = find.widgetWithText(ChoiceChip, etapa);
           expect(chip, findsOneWidget, reason: '$etapa @ $ancho');
@@ -236,6 +237,26 @@ void main() {
         await tester.tapAt(const Offset(2, 2));
         await tester.pumpAndSettle();
       }
+    });
+
+    testWidgets('no existe el chip "Recomendadas"; "Otras" solo aparece si hay etapas fuera de catálogo', (tester) async {
+      await abrir(tester);
+      await tester.tap(find.text('Padre *'));
+      await tester.pumpAndSettle();
+      await abrirFiltros(tester);
+      expect(find.widgetWithText(ChoiceChip, '⭐ Recomendadas'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, 'Recomendadas'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, 'Otras'), findsNothing);
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+
+      // Con un ejemplar de etapa antigua (Levante) "Otras" sí es necesaria
+      await abrir(tester, lista: [...gallos, ave('p9', placa: 'L1', nombre: 'Viejo', etapa: 'Levante')]);
+      await tester.tap(find.text('Padre *'));
+      await tester.pumpAndSettle();
+      await abrirFiltros(tester);
+      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Otras'));
+      expect(find.widgetWithText(ChoiceChip, 'Otras'), findsOneWidget);
     });
 
     testWidgets('validator se muestra si no hay selección', (tester) async {

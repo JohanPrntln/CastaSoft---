@@ -321,11 +321,17 @@ class _HojaSelectorState extends State<_HojaSelector> {
         idActual.isNotEmpty &&
         !buscador.candidatos.any((g) => g.id == idActual);
 
+    // Sin chip "Recomendadas": las etapas reproductivas llevan ⭐ y siguen
+    // saliendo primero en los resultados. "Otras" (etapas antiguas como
+    // Levante/Descanso o fuera del catálogo del sexo) solo aparece si hay
+    // ejemplares así, o si ya estaba elegida (para no dejarla huérfana).
+    final hayOtras = buscador.candidatos.any(buscador.esOtraEtapa);
     final opcionesEtapa = <(String, String)>[
       (BuscadorProgenitores.etapaTodas, 'Todas'),
-      (BuscadorProgenitores.etapaRecomendadas, '⭐ Recomendadas'),
-      for (final e in Gallo.etapasParaSexo(_rol.sexo)) (e, e),
-      (BuscadorProgenitores.etapaOtras, 'Otras'),
+      for (final e in Gallo.etapasParaSexo(_rol.sexo))
+        (e, _rol.etapasRecomendadas.contains(e) ? '⭐ $e' : e),
+      if (hayOtras || _etapa == BuscadorProgenitores.etapaOtras)
+        (BuscadorProgenitores.etapaOtras, 'Otras'),
     ];
     final opcionesEstado = <(String, String)>[
       (BuscadorProgenitores.estadoTodos, 'Todos'),

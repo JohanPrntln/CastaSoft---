@@ -131,9 +131,6 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
     // Totales sobre la lista COMPLETA (no la filtrada)
     final totalPostura = todosLosCruces.where((c) => c.estaEnPostura).length;
     final totalCompletadas = todosLosCruces.length - totalPostura;
-    final vivosTotales = todosLosCruces
-        .where((c) => c.esCamadaCompleta)
-        .fold<int>(0, (suma, c) => suma + c.pollitosVivos);
 
     // 1. FILTRADO POR ESTADO Y TEXTO
     final texto = _filtroTexto.toLowerCase();
@@ -168,37 +165,38 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
               decoration: BoxDecoration(color: _colorTema, borderRadius: const BorderRadius.only(bottomLeft: Radius.circular(30), bottomRight: Radius.circular(30))),
-              child: Row(
+              // Tres indicadores que se reparten el ancho; el texto se reduce
+              // (nunca se parte ni se corta) en pantallas angostas.
+              child: _acotado(Row(
                 children: [
                   Expanded(child: _buildTotal('Cruces', todosLosCruces.length)),
                   Expanded(child: _buildTotal('En postura', totalPostura)),
                   Expanded(child: _buildTotal('Completadas', totalCompletadas)),
-                  Expanded(child: _buildTotal('Pollitos vivos', vivosTotales)),
                 ],
-              ),
+              )),
             ),
 
           const SizedBox(height: 10),
 
           // PESTAÑAS / FILTRO POR ESTADO
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          // Las tres opciones siempre visibles (sin deslizar), repartiendo el ancho
+          _acotado(Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
-                _buildEstadoChip('Todas (${todosLosCruces.length})', null),
-                const SizedBox(width: 8),
-                _buildEstadoChip('En postura ($totalPostura)', EstadoCruce.enPostura),
-                const SizedBox(width: 8),
-                _buildEstadoChip('Completadas ($totalCompletadas)', EstadoCruce.completada),
+                Expanded(child: _buildEstadoChip('Todas (${todosLosCruces.length})', null)),
+                const SizedBox(width: 6),
+                Expanded(child: _buildEstadoChip('En postura ($totalPostura)', EstadoCruce.enPostura)),
+                const SizedBox(width: 6),
+                Expanded(child: _buildEstadoChip('Completadas ($totalCompletadas)', EstadoCruce.completada)),
               ],
             ),
-          ),
+          )),
 
           const SizedBox(height: 15),
 
           // BUSCADOR
-          Padding(
+          _acotado(Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: TextField(
               controller: _buscarCtrl,
@@ -210,30 +208,31 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
               ),
               onChanged: (val) => setState(() => _filtroTexto = val),
             ),
-          ),
+          )),
 
-          const SizedBox(height: 10),
-
-          // FILTROS (CHIPS)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+          // CONTADOR + ORDEN (un solo control que alterna, siempre visible)
+          _acotado(Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 12, 0),
             child: Row(
               children: [
-                Text("Ordenar por: ", style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
-                const SizedBox(width: 10),
-                _buildFilterChip('⬇️ Más Recientes', true),
-                const SizedBox(width: 10),
-                _buildFilterChip('⬆️ Más Antiguos', false),
+                Expanded(
+                  child: Text(
+                    listaFinal.length == 1 ? '1 cruce' : '${listaFinal.length} cruces',
+                    key: const Key('contador-cruces'),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                  ),
+                ),
+                _buildBotonOrden(),
               ],
             ),
-          ),
+          )),
 
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
 
           // LISTA
           Expanded(
-            child: cargando 
+            child: _acotado(cargando 
               ? Center(child: CircularProgressIndicator(color: _colorTema))
               : listaFinal.isEmpty 
                 ? _buildVacio()
@@ -372,7 +371,7 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
                         ),
                       );
                     },
-                  ),
+                  )),
           ),
         ],
       ),
@@ -384,17 +383,36 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
     );
   }
 
+  /// En pantallas anchas el contenido no se estira: queda centrado (máx. 720 px).
+  Widget _acotado(Widget hijo) => Center(
+        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: hijo),
+      );
+
   Widget _buildTotal(String etiqueta, int valor) => Column(
         children: [
-          Text('$valor', style: GoogleFonts.poppins(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
-          Text(etiqueta, textAlign: TextAlign.center, maxLines: 2, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text('$valor', style: GoogleFonts.poppins(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+          ),
+          // Una sola línea que se encoge: "Completadas" nunca se parte
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(etiqueta, maxLines: 1, softWrap: false, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          ),
         ],
       );
 
   Widget _buildEstadoChip(String label, EstadoCruce? estado) {
     final seleccionado = _filtroEstado == estado;
     return ChoiceChip(
-      label: Text(label),
+      // FittedBox: el texto se reduce en vez de cortarse o partirse en dos líneas
+      label: SizedBox(
+        width: double.infinity,
+        child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1, softWrap: false)),
+      ),
+      showCheckmark: false,
+      labelPadding: EdgeInsets.zero,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       selected: seleccionado,
       selectedColor: _colorTema.withValues(alpha: 0.2),
       backgroundColor: Colors.white,
@@ -404,26 +422,17 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
     );
   }
 
-  Widget _buildFilterChip(String label, bool esModoReciente) {
-    bool estaSeleccionado = (_ordenMasReciente == esModoReciente);
-    
-    return ChoiceChip(
-      label: Text(label),
-      selected: estaSeleccionado,
-      selectedColor: _colorTema.withValues(alpha: 0.2),
-      backgroundColor: Colors.white,
-      labelStyle: TextStyle(
-        color: estaSeleccionado ? _colorTema : Colors.grey.shade700,
-        fontWeight: FontWeight.bold
+  /// Un solo botón que alterna Más recientes <-> Más antiguos.
+  Widget _buildBotonOrden() {
+    final reciente = _ordenMasReciente;
+    return TextButton.icon(
+      key: const Key('boton-orden-cruces'),
+      onPressed: () => setState(() => _ordenMasReciente = !_ordenMasReciente),
+      icon: Icon(reciente ? Icons.arrow_downward : Icons.arrow_upward, size: 16, color: _colorTema),
+      label: Text(
+        reciente ? 'Más recientes' : 'Más antiguos',
+        style: TextStyle(color: _colorTema, fontWeight: FontWeight.bold),
       ),
-      side: BorderSide(
-        color: estaSeleccionado ? _colorTema : Colors.grey.shade300,
-      ),
-      onSelected: (bool selected) {
-        setState(() {
-          _ordenMasReciente = esModoReciente;
-        });
-      },
     );
   }
 
