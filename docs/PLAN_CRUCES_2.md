@@ -236,7 +236,7 @@ CampoProgenitor(
 | Se rompen pruebas que buscan `DropdownButtonFormField` de padre/madre | Actualizarlas en el mismo cambio; conservar textos/Keys |
 | Filtros por defecto ocultan al progenitor guardado | Abrir con `Todas/Todos` si el valor actual no cumple (4.4) |
 | Contaminar filtros globales de la lista de gallos | Filtrado 100 % local en el modal (4.4) |
-| `FontAwesomeIcons` dentro de `Icon()` (zona prohibida de `CLAUDE.MD`) | Usar `IconoAdaptativo`/`FaIcon` como el resto de la app |
+| `FontAwesomeIcons` dentro de `Icon()` (zona prohibida de `CLAUDE.md`) | Usar `IconoAdaptativo`/`FaIcon` como el resto de la app |
 | Contexto asíncrono tras cerrar el modal | Usar el valor devuelto por `await` solo si `mounted`; capturar `messenger` antes |
 
 ---
