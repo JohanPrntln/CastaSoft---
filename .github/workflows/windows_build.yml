@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - main
+      - feature/cruces-2
   workflow_dispatch:
 
 jobs:
@@ -12,9 +13,14 @@ jobs:
       - name: Clonar repositorio
         uses: actions/checkout@v4
       
+      - name: Instalar unzip (falta en el runner y lo necesita flutter-action)
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
+
       - name: Configurar Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.47.5'
           channel: 'stable'
           
       - name: Instalar dependencias
