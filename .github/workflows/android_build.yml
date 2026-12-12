@@ -1,0 +1,45 @@
+name: Compilar CastaSoft Android (APK)
+on:
+  push:
+    branches:
+      - main
+      - feature/cruces-2
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Instalar dependencias
+        run: flutter pub get
+
+      - name: Analizar codigo
+        run: flutter analyze
+
+      - name: Ejecutar pruebas
+        run: flutter test
+
+      - name: Compilar APK Release (arm64)
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Subir APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CastaSoft_Android_APK
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
