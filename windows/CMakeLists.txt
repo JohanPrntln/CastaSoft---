@@ -55,6 +55,8 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+# firebase_auth (C++) dispara C4238 con el MSVC reciente de GitHub Actions y /WX lo vuelve error
+add_compile_options(/wd4238)
 include(flutter/generated_plugins.cmake)
 
 
