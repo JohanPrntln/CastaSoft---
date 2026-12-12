@@ -101,8 +101,11 @@ class Deduplicacion {
     String progenitor(String id, String nombre) =>
         id.isNotEmpty ? 'id:${remap[id] ?? id}' : 'nombre:${_n(nombre)}';
     final nacimiento = c.fechaNacimiento?.toIso8601String().substring(0, 10) ?? '';
+    // Sin fecha registrada: marcador estable (antes `DateTime.now()` hacía que
+    // la firma cambiara en cada lectura y el mismo backup se duplicara).
+    final fecha = c.fechaCruceRegistrada ? c.fechaCruce.toIso8601String() : 'sin-fecha';
     return '${progenitor(c.padreId, c.nombrePadre)}|${progenitor(c.madreId, c.nombreMadre)}|'
-        '${c.fechaCruce.toIso8601String()}|${c.cantidadPollitos}|${c.pollitosMuertos}|'
+        '$fecha|${c.cantidadPollitos}|${c.pollitosMuertos}|'
         '${c.pollitosMachos}|${c.pollitosHembras}|${_n(c.detalleMarca)}|'
         '${c.estado.valor}|$nacimiento';
   }

@@ -10,11 +10,21 @@ import 'package:castasoft/proveedores/cruces_proveedor.dart';
 import 'package:castasoft/pantallas/pantalla_formulario_cruce.dart';
 
 class PantallaDetalleCruce extends StatelessWidget {
-  /// Cruce con el que se abrió la pantalla. Se muestra la versión vigente del
-  /// proveedor (por id) para que el detalle no quede obsoleto tras editar.
-  final CruceModelo cruce;
+  /// Id del cruce a mostrar. La versión vigente SIEMPRE se resuelve desde
+  /// `CrucesProveedor` por id, para que el detalle no quede obsoleto tras editar.
+  final String cruceId;
 
-  const PantallaDetalleCruce({super.key, required this.cruce});
+  /// Instantánea opcional (desde la lista de cruces) solo como respaldo
+  /// mientras el proveedor aún no tiene el cruce. Nunca prevalece sobre él.
+  final CruceModelo? cruceInicial;
+
+  /// Compatibilidad: abrir desde una instancia (lista de cruces).
+  PantallaDetalleCruce({super.key, required CruceModelo cruce})
+      : cruceId = cruce.id,
+        cruceInicial = cruce;
+
+  /// Abrir solo con el id (historial reproductivo de la ficha del ejemplar).
+  const PantallaDetalleCruce.porId({super.key, required this.cruceId}) : cruceInicial = null;
 
   void _abrirFormulario(BuildContext context, CruceModelo actual, {bool registrarNacimiento = false}) {
     // Ya no se hace `pop` al volver: el stream actualiza este mismo detalle,
@@ -62,7 +72,12 @@ class PantallaDetalleCruce extends StatelessWidget {
   Widget build(BuildContext context) {
     const colorTema = Color(0xFF059669);
     // Solo se reconstruye si cambia ESTE cruce (las instancias sin cambios se reutilizan)
-    final cruce = context.select<CrucesProveedor, CruceModelo?>((p) => p.obtenerCrucePorId(this.cruce.id)) ?? this.cruce;
+    final vigente = context.select<CrucesProveedor, CruceModelo?>((p) => p.obtenerCrucePorId(cruceId));
+    final cruce = vigente ?? cruceInicial;
+    if (cruce == null) {
+      final cargados = context.select<CrucesProveedor, bool>((p) => p.datosCargados);
+      return _buildSinCruce(cargando: !cargados);
+    }
     final fotoBytes = cruce.fotoBytes; // Memoizada en el modelo: O(1)
     final formato = DateFormat('dd MMM yyyy');
 
@@ -116,9 +131,7 @@ class PantallaDetalleCruce extends StatelessWidget {
                     style: GoogleFonts.poppins(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.blueGrey.shade900),
                   ),
                   Text(
-                    cruce.fechaNacimiento != null
-                        ? 'Pisada: ${formato.format(cruce.fechaCruce)} · Nacimiento: ${formato.format(cruce.fechaNacimiento!)}'
-                        : 'Fecha: ${formato.format(cruce.fechaCruce)}',
+                    _textoFechas(cruce, formato),
                     style: TextStyle(color: Colors.grey.shade600),
                   ),
                   const SizedBox(height: 8),
@@ -210,6 +223,40 @@ class PantallaDetalleCruce extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  static String _textoFechas(CruceModelo cruce, DateFormat formato) {
+    final pisada = cruce.fechaCruceConocida;
+    final textoPisada = pisada != null ? formato.format(pisada) : 'Sin registrar';
+    if (cruce.fechaNacimiento != null) {
+      return 'Pisada: $textoPisada · Nacimiento: ${formato.format(cruce.fechaNacimiento!)}';
+    }
+    return pisada != null ? 'Fecha: $textoPisada' : 'Fecha no registrada';
+  }
+
+  /// Cruce aún no disponible (primer snapshot pendiente) o ya eliminado.
+  Widget _buildSinCruce({required bool cargando}) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF1F5F9),
+      appBar: AppBar(title: Text('Detalle de Camada', style: GoogleFonts.poppins()), backgroundColor: const Color(0xFF059669)),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: cargando
+              ? const Column(
+                  key: Key('detalle-cruce-cargando'),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [CircularProgressIndicator(), SizedBox(height: 12), Text('Cargando cruce…')],
+                )
+              : Text(
+                  'Este cruce ya no existe (pudo haber sido eliminado).',
+                  key: const Key('detalle-cruce-no-encontrado'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.grey.shade700),
+                ),
         ),
       ),
     );
@@ -366,4 +413,4 @@ class PantallaDetalleCruce extends StatelessWidget {
       ),
     );
   }
-}
+}

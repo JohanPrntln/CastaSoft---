@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:castasoft/modelos/ciclo_postura.dart';
 import 'package:castasoft/modelos/cruce_modelo.dart';
+import 'package:castasoft/modelos/historial_reproductivo.dart';
 import 'package:castasoft/proveedores/fusion_snapshot.dart';
 import 'package:castasoft/servicios/servicio_firestore.dart';
 
@@ -47,11 +48,27 @@ class CrucesProveedor with ChangeNotifier {
   }
 
   /// Proveedor sin Firebase con una lista fija, para pruebas automatizadas.
+  /// Con [datosCargados] en `false` simula el arranque antes del primer
+  /// snapshot (ver [simularSnapshotEnMemoria]).
   @visibleForTesting
-  CrucesProveedor.enMemoria(List<CruceModelo> cruces) {
+  CrucesProveedor.enMemoria(List<CruceModelo> cruces, {bool datosCargados = true}) {
     _cruces = _ordenados(cruces);
-    _datosCargados = true;
+    _datosCargados = datosCargados;
     _enMemoria = true;
+  }
+
+  /// Pruebas: simula la llegada de un snapshot (o de un error de lectura).
+  @visibleForTesting
+  void simularSnapshotEnMemoria(List<CruceModelo> cruces, {Object? error}) {
+    assert(_enMemoria, 'Solo para el proveedor en memoria');
+    if (error != null) {
+      _errorCarga = error;
+    } else {
+      _cruces = _ordenados(cruces);
+      _datosCargados = true;
+      _errorCarga = null;
+    }
+    notifyListeners();
   }
 
   // ==================== GETTERS ====================
@@ -75,6 +92,13 @@ class CrucesProveedor with ChangeNotifier {
     }
     return null;
   }
+
+  /// Trazabilidad reproductiva (Fase 3): cruces donde [galloId] es padre o
+  /// madre, más recientes primero, con su resumen. Se calcula en RAM sobre la
+  /// lista en tiempo real: nada se duplica en `Gallo` ni en Firestore.
+  /// Antes del primer snapshot devuelve vacío: compruebe [datosCargados] para
+  /// no confundir "cargando" con "sin camadas".
+  HistorialReproductivo historialDeGallo(String galloId) => HistorialReproductivo.calcular(galloId, _cruces);
 
   // ==================== LECTURA ====================
   void _limpiar({bool notificar = true}) {

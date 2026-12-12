@@ -284,8 +284,8 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
                                             Flexible(
                                               child: Text(
                                                 c.fechaNacimiento != null
-                                                    ? 'Pisada ${DateFormat('dd MMM yyyy').format(c.fechaCruce)} · Nació ${DateFormat('dd MMM yyyy').format(c.fechaNacimiento!)}'
-                                                    : DateFormat('dd MMM yyyy').format(c.fechaCruce),
+                                                    ? 'Pisada ${c.fechaCruceRegistrada ? DateFormat('dd MMM yyyy').format(c.fechaCruce) : 'sin registrar'} · Nació ${DateFormat('dd MMM yyyy').format(c.fechaNacimiento!)}'
+                                                    : (c.fechaCruceRegistrada ? DateFormat('dd MMM yyyy').format(c.fechaCruce) : 'Fecha no registrada'),
                                                 style: const TextStyle(color: Colors.grey, fontSize: 12),
                                               ),
                                             ),
@@ -461,4 +461,4 @@ class _PantallaListaCrucesState extends State<PantallaListaCruces> {
       ),
     );
   }
-}
+}

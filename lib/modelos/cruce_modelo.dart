@@ -30,13 +30,26 @@ class CruceModelo {
   /// Duración orientativa de la incubación de huevos de gallina.
   static const int diasIncubacion = 21;
 
+  /// Valor estable para documentos sin `fechaCruce`. Antes se usaba
+  /// `DateTime.now()`: el cruce "ocurría hoy", subía al inicio de las listas y
+  /// su firma de deduplicación cambiaba en cada lectura. Con una fecha fija y
+  /// antigua queda al final de los órdenes por fecha y la firma es estable.
+  static final DateTime fechaSinRegistrar = DateTime(1970);
+
   final String id;
   final String userId;
   final String padreId;
   final String nombrePadre;
   final String madreId;
   final String nombreMadre;
+
+  /// Fecha de pisada/encaste. Si el documento no la traía (registros muy
+  /// antiguos) vale [fechaSinRegistrar] y [fechaCruceRegistrada] es `false`:
+  /// usa [fechaCruceConocida] para mostrarla.
   final DateTime fechaCruce;
+
+  /// `false` solo en documentos antiguos guardados sin `fechaCruce`.
+  final bool fechaCruceRegistrada;
   final String faseLunar;
   final int cantidadPollitos;
   final int pollitosMuertos;
@@ -76,6 +89,7 @@ class CruceModelo {
     required this.madreId,
     required this.nombreMadre,
     required this.fechaCruce,
+    this.fechaCruceRegistrada = true,
     required this.faseLunar,
     required this.cantidadPollitos,
     required this.pollitosMuertos,
@@ -99,6 +113,16 @@ class CruceModelo {
   bool get estaEnPostura => estado == EstadoCruce.enPostura;
   bool get esCamadaCompleta => estado == EstadoCruce.completada;
 
+  /// Fecha de pisada para mostrar; `null` si el registro antiguo no la tenía.
+  DateTime? get fechaCruceConocida => fechaCruceRegistrada ? fechaCruce : null;
+
+  /// Pollitos vivos derivados (nacidos - muertos, nunca negativo). En postura: 0.
+  int get vivosCalculados {
+    if (!esCamadaCompleta) return 0;
+    final vivos = cantidadPollitos - pollitosMuertos;
+    return vivos < 0 ? 0 : vivos;
+  }
+
   /// Eclosión estimada (orientativa): fecha de pisada + [diasIncubacion].
   DateTime get fechaEclosionEstimada {
     final base = DateTime(fechaCruce.year, fechaCruce.month, fechaCruce.day);
@@ -109,7 +133,7 @@ class CruceModelo {
   /// Negativo si ya pasó. `null` si la camada no está en postura (los cruces
   /// completados, incluidos los históricos, nunca muestran contador).
   int? diasRestantesAl(DateTime hoy) {
-    if (!estaEnPostura) return null;
+    if (!estaEnPostura || !fechaCruceRegistrada) return null;
     final dia = DateTime.utc(hoy.year, hoy.month, hoy.day);
     final eclosion = fechaEclosionEstimada;
     return DateTime.utc(eclosion.year, eclosion.month, eclosion.day).difference(dia).inDays;
@@ -131,6 +155,7 @@ class CruceModelo {
       madreId: madreId,
       nombreMadre: nombreMadre,
       fechaCruce: fechaCruce,
+      fechaCruceRegistrada: fechaCruceRegistrada,
       faseLunar: faseLunar,
       cantidadPollitos: cantidadPollitos,
       pollitosMuertos: pollitosMuertos,
@@ -263,7 +288,7 @@ class CruceModelo {
         pollitosHembras: pollitosHembras,
         estado: estado,
         huevosIncubados: huevosIncubados,
-        fechaCruce: fechaCruce,
+        fechaCruce: fechaCruceConocida,
         fechaNacimiento: fechaNacimiento,
         exigirFechaNacimiento: exigirFechaNacimiento,
       );
@@ -277,7 +302,8 @@ class CruceModelo {
       'nombrePadre': nombrePadre,
       'madreId': madreId,
       'nombreMadre': nombreMadre,
-      'fechaCruce': fechaCruce.toIso8601String(),
+      // Sin fecha conocida se conserva ausente (nunca se inventa una)
+      'fechaCruce': fechaCruceRegistrada ? fechaCruce.toIso8601String() : null,
       'faseLunar': faseLunar,
       'cantidadPollitos': cantidadPollitos,
       'pollitosMuertos': pollitosMuertos,
@@ -325,6 +351,7 @@ class CruceModelo {
     }
 
     final etapaPrevia = map['etapaPreviaMadre']?.toString().trim();
+    final fechaCruce = toFecha(map['fechaCruce']);
 
     return CruceModelo(
       id: map['id']?.toString() ?? '',
@@ -333,7 +360,8 @@ class CruceModelo {
       nombrePadre: map['nombrePadre']?.toString() ?? 'Desconocido',
       madreId: map['madreId']?.toString() ?? '',
       nombreMadre: map['nombreMadre']?.toString() ?? 'Desconocida',
-      fechaCruce: toFecha(map['fechaCruce']) ?? DateTime.now(),
+      fechaCruce: fechaCruce ?? fechaSinRegistrar,
+      fechaCruceRegistrada: fechaCruce != null,
       faseLunar: map['faseLunar']?.toString() ?? 'Creciente',
       cantidadPollitos: toInt(map['cantidadPollitos']),
       pollitosMuertos: toInt(map['pollitosMuertos']),

@@ -79,6 +79,14 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
 
   /// Fecha de pisada / encaste (`fechaCruce`).
   DateTime _fechaSeleccionada = DateTime.now();
+
+  /// `false` solo al editar un cruce antiguo guardado sin `fechaCruce`: se
+  /// conserva "sin registrar" hasta que el usuario elija una fecha (nunca se
+  /// inventa una al guardar).
+  bool _fechaCruceRegistrada = true;
+
+  /// Fecha de pisada para validaciones (`null` si no está registrada).
+  DateTime? get _fechaCruceConocida => _fechaCruceRegistrada ? _fechaSeleccionada : null;
   DateTime? _fechaNacimiento;
 
   /// Cruces 2.0: un cruce nuevo empieza "En postura" (incubando).
@@ -161,13 +169,14 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
     final c = widget.cruceEditar!;
     _padreId = c.padreId;
     _madreId = c.madreId;
-    _fechaSeleccionada = c.fechaCruce;
-    _ctrlFecha.text = _formatoFecha.format(c.fechaCruce);
+    _fechaCruceRegistrada = c.fechaCruceRegistrada;
+    _fechaSeleccionada = c.fechaCruceConocida ?? _soloDia(DateTime.now());
+    _ctrlFecha.text = c.fechaCruceRegistrada ? _formatoFecha.format(c.fechaCruce) : '';
     _estado = (widget.registrarNacimiento && c.estaEnPostura) ? EstadoCruce.completada : c.estado;
     _ctrlHuevos.text = c.huevosIncubados?.toString() ?? '';
     _asignarFechaNacimiento(c.fechaNacimiento);
     if (_completandoCamada && _fechaNacimiento == null) {
-      _asignarFechaNacimiento(_hoyNoAntesDe(c.fechaCruce));
+      _asignarFechaNacimiento(_hoyNoAntesDe(_fechaSeleccionada));
     }
     // Valores antiguos ('Llena', 'Nueva'...) se mapean a las 8 fases oficiales
     _faseLunar = Gallo.normalizarFaseLunar(c.faseLunar);
@@ -227,7 +236,7 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
       pollitosHembras: hembras,
       estado: _estado,
       huevosIncubados: huevos,
-      fechaCruce: _fechaSeleccionada,
+      fechaCruce: _fechaCruceConocida,
       fechaNacimiento: fechaNacimiento,
       exigirFechaNacimiento: _completandoCamada,
     );
@@ -271,6 +280,7 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
         madreId: _madreId!,
         nombreMadre: nombreM,
         fechaCruce: _fechaSeleccionada,
+        fechaCruceRegistrada: _fechaCruceRegistrada,
         faseLunar: _faseLunar ?? 'Luna creciente',
         cantidadPollitos: total,
         pollitosMuertos: muertos,
@@ -342,7 +352,8 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
 
   String? _validarFechaNacimiento(String? _) {
     if (_fechaNacimiento == null) return _completandoCamada ? 'Requerido' : null;
-    if (_soloDia(_fechaNacimiento!).isBefore(_soloDia(_fechaSeleccionada))) {
+    final pisada = _fechaCruceConocida;
+    if (pisada != null && _soloDia(_fechaNacimiento!).isBefore(_soloDia(pisada))) {
       return CruceModelo.mensajeNacimientoAntesDeCruce;
     }
     return null;
@@ -423,11 +434,14 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
           key: const Key('campo-fecha-cruce'),
           controller: _ctrlFecha,
           readOnly: true,
-          decoration: _inputDeco('Fecha del cruce (pisada) *', FontAwesomeIcons.calendar),
+          decoration: _inputDeco(
+              _fechaCruceRegistrada ? 'Fecha del cruce (pisada) *' : 'Fecha del cruce (pisada) · sin registrar',
+              FontAwesomeIcons.calendar),
           onTap: () async {
             final d = await _elegirFecha(_fechaSeleccionada);
             if (d != null && mounted) {
               setState(() {
+                _fechaCruceRegistrada = true;
                 _fechaSeleccionada = d;
                 _ctrlFecha.text = _formatoFecha.format(d);
               });
@@ -471,7 +485,7 @@ class _PantallaFormularioCruceState extends State<PantallaFormularioCruce> {
         ),
         onTap: () async {
           final d = await _elegirFecha(_fechaNacimiento ?? _hoyNoAntesDe(_fechaSeleccionada),
-              minimo: _fechaSeleccionada);
+              minimo: _fechaCruceConocida);
           if (d != null && mounted) {
             setState(() => _asignarFechaNacimiento(d));
             _claveFechaNacimiento.currentState?.validate();
